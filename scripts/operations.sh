@@ -30,10 +30,10 @@ prepare_manual_log() {
     chmod 600 "$manual_log_file"
 }
 
-# 재생성 전 컨테이너별 전체 로그를 저장소 밖에 보관한다. 같은 ID는 다시 저장하지 않는다.
+# 중지한 재생성 대상의 최종 로그를 보관한다. 같은 ID의 이전 스냅샷도 갱신한다.
 archive_container_logs() {
     local service id folder target stage
-    for service in bot oauth ngrok postgres; do
+    for service in "$@"; do
         id="$(compose ps -a -q "$service")" || return
         [[ -n "$id" ]] || continue
         [[ "$id" =~ ^[a-fA-F0-9]{12,64}$ ]] || { ui_fail '컨테이너 ID 형식이 올바르지 않습니다.'; return 1; }
@@ -45,7 +45,10 @@ archive_container_logs() {
         (umask 077; mkdir -p "$folder") || return
         chmod 700 "$manual_log_dir" "$manual_log_dir/archive" "$folder"
         target="$folder/$id.log"
-        if [[ -e "$target" || -L "$target" ]]; then continue; fi
+        if [[ -L "$target" || ( -e "$target" && ! -f "$target" ) ]]; then
+            ui_fail '로그 보관 파일이 실제 일반 파일이 아닙니다.'
+            return 1
+        fi
         stage="$(mktemp "$folder/.capture-XXXXXX")" || return
         if ! docker logs --timestamps "$id" > "$stage" 2>&1; then
             ui_fail "$service 로그 보관 실패. 재배포를 중단합니다."
@@ -53,7 +56,10 @@ archive_container_logs() {
             return 1
         fi
         chmod 600 "$stage"
-        mv -n -- "$stage" "$target" || return
+        if ! mv -f -- "$stage" "$target"; then
+            rm -f -- "$stage"
+            return 1
+        fi
     done
 }
 
@@ -90,9 +96,10 @@ backup_schedule_is_stale() {
     ! grep -qxF "$expected" "$service"
 }
 
-# 자동 백업 예약 상태를 schedule_state(on·off·stale·none·unavailable)와 schedule_next에 담는다. 조회만 한다.
+# 자동 백업 예약 상태를 schedule_state(on·off·failed·stale·none·unavailable)와 schedule_next에 담는다. 조회만 한다.
 # stale은 예약이 다른 경로를 실행해 켜져 있어도 백업이 실패하는 상태다.
 read_backup_schedule() {
+    local active_state
     schedule_next=''
     if ! command -v systemctl >/dev/null; then
         schedule_state=unavailable
@@ -100,12 +107,22 @@ read_backup_schedule() {
         schedule_state=none
     elif backup_schedule_is_stale; then
         schedule_state=stale
-    elif [[ "$(systemctl --user is-enabled seulseul-db-backup.timer 2>/dev/null || true)" == enabled ]]; then
-        schedule_state=on
-        schedule_next="$(systemctl --user show seulseul-db-backup.timer \
-            --property=NextElapseUSecRealtime --value 2>/dev/null || true)"
     else
-        schedule_state=off
+        active_state="$(systemctl --user is-active seulseul-db-backup.timer 2>/dev/null || true)"
+        case "$active_state" in
+            failed) schedule_state=failed ;;
+            active)
+                if [[ "$(systemctl --user is-enabled seulseul-db-backup.timer 2>/dev/null || true)" == enabled ]]; then
+                    schedule_state=on
+                    schedule_next="$(systemctl --user show seulseul-db-backup.timer \
+                        --property=NextElapseUSecRealtime --value 2>/dev/null || true)"
+                else
+                    schedule_state=off
+                fi
+                ;;
+            inactive) schedule_state=off ;;
+            *) schedule_state=unavailable ;;
+        esac
     fi
 }
 
@@ -113,12 +130,23 @@ read_backup_schedule() {
 # 디렉터리 이름이 UTC 시각으로 시작하므로 이름순 정렬이 곧 시간순이다.
 # 조회용이므로 읽을 수 없는 하위 폴더가 있어도 중단하지 않는다.
 read_latest_backup() {
-    local dumps=''
+    local dumps='' dump directory manifest checksum
     latest_backup=''
     latest_backup_time=''
     latest_backup_count=0
     if [[ -d "$backup_root" && ! -L "$backup_root" ]]; then
-        dumps="$(find "$backup_root" -mindepth 2 -maxdepth 2 -type f -name database.dump 2>/dev/null | sort || true)"
+        dumps="$(find "$backup_root" -mindepth 2 -maxdepth 2 -type f -name database.dump 2>/dev/null |
+            while IFS= read -r dump; do
+                directory="${dump%/*}"
+                # 작업 중인 숨김 폴더와 과거 버전의 체크섬 미완료 결과는 성공으로 세지 않는다.
+                [[ "${directory##*/}" != .* && -s "$dump" ]] || continue
+                manifest="$directory/SHA256SUMS"
+                [[ -f "$manifest" && ! -L "$manifest" ]] || continue
+                checksum=''
+                IFS= read -r checksum < "$manifest" || continue
+                [[ "$checksum" =~ ^[[:xdigit:]]{64}'  database.dump'$ ]] || continue
+                printf '%s\n' "$dump"
+            done | sort || true)"
     fi
     if [[ -n "$dumps" ]]; then
         latest_backup="$(tail -n 1 <<< "$dumps")"

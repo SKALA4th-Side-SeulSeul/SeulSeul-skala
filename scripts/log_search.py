@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -269,13 +270,25 @@ def main() -> int:
     if args.limit < 1 or (args.start and args.end and args.start > args.end):
         parser.error("검색 범위와 결과 수를 확인하세요.")
     rows: list[Row] = []
+    # 같은 컨테이너의 현재 로그와 보관본이 겹칠 수 있다. 파일 안의 실제 반복은 보존한다.
+    occurrences: Counter[tuple[str, str]] = Counter()
     for service, filename in args.source:
         path = Path(filename)
         if not path.is_file() or path.is_symlink():
             continue
+        source_occurrences: Counter[tuple[str, str]] = Counter()
         with path.open(encoding="utf-8", errors="replace") as stream:
             for raw in stream:
-                row = decode(raw.rstrip("\n"), service)
+                line = raw.rstrip("\n")
+                match = DOCKER_TIME.match(line)
+                if match:
+                    # Compose 서비스 접두어만 제거하고 Docker의 나노초 시각은 그대로 대조한다.
+                    key = (service, f"{match.group(1)} {match.group(2)}")
+                    source_occurrences[key] += 1
+                    if source_occurrences[key] <= occurrences[key]:
+                        continue
+                    occurrences[key] = source_occurrences[key]
+                row = decode(line, service)
                 if row:
                     rows.append(row)
     if not args.raw:

@@ -31,7 +31,8 @@ run_backup() {
         exit 1
     fi
     chmod 700 "$backup_root"
-    backup_dir="$(mktemp -d "$backup_root/seulseul-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")"
+    # 검증·체크섬까지 끝난 디렉터리만 공개한다. 강제 종료해도 숨김 작업 폴더는 성공이 아니다.
+    backup_dir="$(mktemp -d "$backup_root/.incomplete-seulseul-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")"
     partial_file="$backup_dir/database.dump.partial"
     archive_file="$backup_dir/database.dump"
     # EXIT trap이 함수 반환 뒤에도 읽으므로 local로 선언하지 않는다.
@@ -64,6 +65,14 @@ run_backup() {
             exit 1
         fi
     )
+    local published_dir="$backup_root/${backup_dir##*/.incomplete-}"
+    if [[ -e "$published_dir" || -L "$published_dir" ]]; then
+        ui_fail '같은 이름의 기존 백업이 있어 새 백업을 공개하지 않았습니다.'
+        exit 1
+    fi
+    mv -- "$backup_dir" "$published_dir"
+    backup_dir="$published_dir"
+    archive_file="$backup_dir/database.dump"
     completed=true
     echo
     ui_ok "백업 완료: $archive_file"
@@ -193,8 +202,12 @@ show_backup_status() {
             ;;
         on) ui_ok "켜짐 · 매일 03:00 (Asia/Seoul)${schedule_next:+ · 다음 실행 $schedule_next}" ;;
         off)
-            ui_warn '꺼짐 · 예약 파일은 있지만 비활성화되어 있습니다.'
+            ui_warn '꺼짐 · 예약 타이머가 중지되었거나 비활성화되어 있습니다.'
             ui_hint '다시 켜기: ./admin.sh backup schedule'
+            ;;
+        failed)
+            ui_fail '예약 타이머 실패 · 자동 백업이 실행되지 않습니다.'
+            ui_hint '다시 등록: ./admin.sh backup schedule'
             ;;
         stale)
             ui_fail '예약이 이 저장소의 scripts/backup.sh가 아닌 경로를 실행해 예약 백업이 실패합니다.'

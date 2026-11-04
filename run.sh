@@ -7,7 +7,7 @@ usage() {
     ui_banner '슬슬 서비스 시작' '사용법'
     ui_section '이렇게 실행하세요'
     ui_usage_row './run.sh' '전체 재배포: 빌드 → 봇 중지 → DB 준비 → 마이그레이션 → 재시작'
-    ui_usage_row './run.sh postgres' 'DB만 준비합니다. 봇은 새로 실행하지 않습니다.'
+    ui_usage_row './run.sh postgres' 'DB만 잠시 중지·로그 보관 후 준비합니다. 다른 서비스는 유지합니다.'
     ui_usage_row './run.sh migrate' '빌드·마이그레이션까지만. 봇은 중지 상태로 둡니다.'
     ui_usage_row './run.sh setup' '처음 한 번: 운영 .env 템플릿 생성 (기존 파일 보존)'
     ui_section '함께 쓰는 명령'
@@ -77,14 +77,18 @@ if [[ "$operation" != postgres ]]; then
     echo
     ui_warn '같은 Slack 앱의 로컬 봇이 켜져 있다면 먼저 종료하세요.'
     ui_warn '운영 데이터가 있다면 먼저 백업하세요: ./admin.sh backup'
-    archive_container_logs
     next_step '이미지 빌드 (bot·migrate·oauth)'
     compose build bot migrate oauth
     next_step '기존 봇·OAuth·ngrok 중지'
     compose stop bot oauth ngrok
+    archive_container_logs bot oauth ngrok
 fi
-if [[ "$operation" == postgres ]]; then archive_container_logs; fi
-next_step 'DB 준비 (정상 상태까지 최대 180초 대기)'
+next_step 'DB 잠시 중지·최종 로그 보관 후 준비 (정상 상태까지 최대 180초 대기)'
+if [[ "$operation" == postgres ]]; then
+    ui_warn 'DB 연결이 잠시 끊깁니다. 봇·OAuth·ngrok은 중지하지 않습니다.'
+fi
+compose stop postgres
+archive_container_logs postgres
 compose up -d --wait --wait-timeout 180 postgres
 if [[ "$operation" != postgres ]]; then
     next_step 'DB 마이그레이션'

@@ -3,7 +3,9 @@
 import hashlib
 import os
 import select
+import shlex
 import shutil
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -46,6 +48,7 @@ def operations(tmp_path, monkeypatch):
         "scripts/retry.sh",
         "scripts/announce.sh",
         "scripts/backup.sh",
+        "scripts/log_format.awk",
         "scripts/log_search.py",
         ".env.example",
     ):
@@ -73,6 +76,12 @@ if [[ "$*" == *'pg_restore --file=/dev/null'* ]]; then
 fi
 if [[ -f emit-ids && "$*" == *' ps -a -q bot' ]]; then
     cat emit-ids
+fi
+if [[ -f emit-postgres-id && "$*" == *' ps -a -q postgres' ]]; then
+    cat emit-postgres-id
+fi
+if [[ -f emit-after-stop && "$*" == *' stop '* ]]; then
+    cat emit-after-stop > emit-archive
 fi
 if [[ -f emit-archive && "$*" == "logs --timestamps"* ]]; then
     cat emit-archive
@@ -142,12 +151,13 @@ def test_run_builds_stops_migrates_then_recreates_single_bot(operations):
     steps = calls()
     expected = [
         "config --quiet",
+        "build bot migrate oauth",
+        "stop bot oauth ngrok",
         "ps -a -q bot",
         "ps -a -q oauth",
         "ps -a -q ngrok",
+        "stop postgres",
         "ps -a -q postgres",
-        "build bot migrate oauth",
-        "stop bot oauth ngrok",
         "up -d --wait --wait-timeout 180 postgres",
         "run --rm migrate",
         "up -d --no-deps --force-recreate --scale bot=1 bot oauth ngrok",
@@ -484,6 +494,61 @@ def test_backup_rejects_symlink_destination_and_unknown_option(operations):
     assert len(calls()) == count
 
 
+def test_backup_status_ignores_unfinished_and_accepts_legacy_complete_archives(operations):
+    repo, run, _ = operations
+    destination = repo.parent / "backups"
+    for name, complete in (
+        ("seulseul-20261024T000000Z-legacy", True),
+        ("seulseul-20261025T000000Z-interrupted", False),
+        (".incomplete-seulseul-20261026T000000Z-stage", True),
+    ):
+        folder = destination / name
+        folder.mkdir(parents=True)
+        (folder / "database.dump").write_bytes(b"verified dump")
+        if complete:
+            (folder / "SHA256SUMS").write_text(
+                hashlib.sha256(b"verified dump").hexdigest() + "  database.dump\n"
+            )
+
+    result = run("admin.sh", "backup", "status")
+
+    assert result.returncode == 0, result.stderr
+    assert "보관 1개" in result.stdout
+    assert "20261024T000000Z-legacy" in result.stdout
+    assert "interrupted" not in result.stdout
+    assert ".incomplete" not in result.stdout
+
+
+def test_killed_checksum_does_not_publish_a_successful_backup(operations):
+    repo, run, _ = operations
+    checksum = repo.parent / "bin" / "sha256sum"
+    started = repo / "checksum-started"
+    checksum.write_text(f"#!/usr/bin/env bash\ntouch {shlex.quote(str(started))}\nsleep 30\n")
+    checksum.chmod(0o700)
+    process = subprocess.Popen(
+        ["bash", str(repo / "admin.sh"), "backup"],
+        cwd=repo.parent,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        until = time.monotonic() + 5
+        while not started.exists() and process.poll() is None and time.monotonic() < until:
+            time.sleep(0.02)
+        assert started.exists(), "백업이 체크섬 단계에 도달해야 합니다"
+        during = run("admin.sh", "backup", "status")
+        assert "아직 성공한 백업이 없습니다" in during.stdout
+    finally:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.communicate(timeout=5)
+
+    after = run("admin.sh", "backup", "status")
+    assert "아직 성공한 백업이 없습니다" in after.stdout
+    assert not list((repo.parent / "backups").glob("seulseul-*/database.dump"))
+
+
 @pytest.fixture
 def scheduling(operations, monkeypatch):
     repo, run, calls = operations
@@ -495,6 +560,12 @@ def scheduling(operations, monkeypatch):
 if [[ -f fail-systemctl && "$*" == *"$(cat fail-systemctl)"* ]]; then exit 19; fi
 if [[ "$*" == *is-enabled* && -f "$XDG_CONFIG_HOME/systemd/user/seulseul-db-backup.timer" ]]; then
     echo enabled
+fi
+if [[ "$*" == *is-active* ]]; then
+    if [[ -f timer-state ]]; then cat timer-state; else echo active; fi
+fi
+if [[ "$*" == *NextElapseUSecRealtime* && ! -f timer-state ]]; then
+    echo 'Wed 2026-11-04 18:00:00 UTC'
 fi
 """,
         "loginctl": "if [[ -f no-linger ]]; then echo no; else echo yes; fi\n",
@@ -713,6 +784,21 @@ def test_backup_status_reads_only_and_guides_next_step(scheduling):
     assert "마지막 성공" in status.stdout and "보관 1개" in status.stdout
 
 
+@pytest.mark.parametrize("state,expected", [("inactive", "꺼짐"), ("failed", "예약 타이머 실패")])
+def test_enabled_backup_timer_must_be_running_to_report_on(scheduling, state, expected):
+    repo, run, calls, _ = scheduling
+    assert run("admin.sh", "backup", "schedule").returncode == 0
+    (repo / "timer-state").write_text(state)
+    (repo / ".env").unlink()
+    before = calls()
+    status = run("admin.sh", "backup", "status")
+    assert status.returncode == 0, status.stderr
+    assert expected in status.stdout + status.stderr
+    assert "켜짐 · 매일 03:00" not in status.stdout
+    assert "./admin.sh backup schedule" in status.stdout
+    assert calls() == before
+
+
 def test_legacy_backup_schedule_is_reported_until_registered_again(scheduling):
     repo, run, _, units = scheduling
     units.mkdir(parents=True)
@@ -829,6 +915,21 @@ def test_console_opens_full_screen_and_restores_terminal(operations):
     assert terminal.finish() == 0
     assert b"\x1b[?1049h" in terminal.output
     assert b"\x1b[?1049l" in terminal.output
+
+
+@pytest.mark.parametrize(
+    "state,expected", [("inactive", "자동 백업 꺼짐"), ("failed", "자동 백업 타이머 실패")]
+)
+def test_console_shows_stopped_or_failed_backup_timer(scheduling, state, expected):
+    repo, run, _, _ = scheduling
+    assert run("admin.sh", "backup", "schedule").returncode == 0
+    (repo / "timer-state").write_text(state)
+    terminal = Terminal(repo)
+    terminal.expect("자동 백업")
+    terminal.send("q")
+    assert terminal.finish() == 0
+    assert expected.encode() in terminal.output
+    assert "자동 백업 켜짐".encode() not in terminal.output
 
 
 def test_console_number_key_asks_before_backup(operations):
@@ -1124,6 +1225,26 @@ def test_log_search_rejects_invalid_service_and_time(operations):
     assert run("view.sh", "logs", "search", "--from", "today").returncode == 2
 
 
+@pytest.mark.parametrize("raw", [False, True])
+def test_log_search_merges_overlapping_sources_without_losing_repeated_events(operations, raw):
+    repo, run, _ = operations
+    repeated = "2026-10-26T01:00:00.123456789Z repeated entry\n"
+    newer = "2026-10-26T01:00:01Z newer entry\n"
+    (repo / "emit-logs").write_text(
+        "".join("bot-1 | " + line for line in (repeated, repeated, newer))
+    )
+    archive = repo.parent / "logs" / "archive" / "bot"
+    archive.mkdir(parents=True)
+    (archive / "abcdef123456.log").write_text(repeated * 2)
+
+    result = run("view.sh", "logs", "search", "--service", "bot", *(["--raw"] if raw else []))
+
+    assert result.returncode == 0, result.stderr
+    assert "검색 결과 3건" in result.stdout
+    assert result.stdout.count("repeated entry") == 2
+    assert result.stdout.count("newer entry") == 1
+
+
 def test_redeploy_archives_container_logs_before_recreation(operations):
     repo, run, calls = operations
     (repo / "emit-ids").write_text("abcdef123456\n")
@@ -1136,9 +1257,61 @@ def test_redeploy_archives_container_logs_before_recreation(operations):
     assert archive.read_text() == "2026-10-26T01:00:00Z archived entry\n"
     assert archive.stat().st_mode & 0o777 == 0o600
     steps = calls()
-    assert next(i for i, step in enumerate(steps) if "logs --timestamps" in step) < next(
-        i for i, step in enumerate(steps) if "--force-recreate" in step
+    assert (
+        next(i for i, step in enumerate(steps) if step.endswith("stop bot oauth ngrok"))
+        < next(i for i, step in enumerate(steps) if "logs --timestamps" in step)
+        < next(i for i, step in enumerate(steps) if "--force-recreate" in step)
+    )
+    (repo / "emit-after-stop").write_text(
+        "2026-10-26T01:00:00Z archived entry\n2026-10-27T01:00:00Z final entry\n"
     )
     result = run("run.sh")
     assert result.returncode == 0, result.stderr
-    assert sum("logs --timestamps" in step for step in calls()) == 1
+    assert sum("logs --timestamps" in step for step in calls()) == 2
+    assert archive.read_text().endswith("final entry\n")
+
+
+def test_failed_build_does_not_publish_a_running_container_snapshot(operations):
+    repo, run, calls = operations
+    (repo / "emit-ids").write_text("abcdef123456\n")
+    (repo / "emit-archive").write_text("2026-10-26T01:00:00Z still running\n")
+    (repo / "fail-step").write_text("build bot migrate oauth\n")
+
+    assert run("run.sh").returncode != 0
+    assert not any("logs --timestamps" in step for step in calls())
+    assert not (repo.parent / "logs" / "archive").exists()
+
+
+def test_postgres_prepare_archives_only_postgres_after_stopping_it(operations):
+    repo, run, calls = operations
+    (repo / "emit-ids").write_text("abcdef123456\n")
+    (repo / "emit-postgres-id").write_text("abcdef654321\n")
+    (repo / "emit-archive").write_text("2026-10-26T01:00:00Z db entry\n")
+
+    result = run("run.sh", "postgres")
+
+    assert result.returncode == 0, result.stderr
+    steps = calls()
+    assert not any("ps -a -q bot" in step or "stop bot" in step for step in steps)
+    assert (
+        next(i for i, step in enumerate(steps) if step.endswith("stop postgres"))
+        < next(i for i, step in enumerate(steps) if "logs --timestamps" in step)
+        < next(i for i, step in enumerate(steps) if "up -d --wait" in step)
+    )
+    assert not (repo.parent / "logs" / "archive" / "bot").exists()
+    assert (repo.parent / "logs" / "archive" / "postgres" / "abcdef654321.log").is_file()
+
+
+def test_failed_final_capture_preserves_existing_archive_and_stops_recreation(operations):
+    repo, run, calls = operations
+    (repo / "emit-ids").write_text("abcdef123456\n")
+    archive = repo.parent / "logs" / "archive" / "bot"
+    archive.mkdir(parents=True)
+    existing = archive / "abcdef123456.log"
+    existing.write_text("older snapshot\n")
+    (repo / "fail-step").write_text("logs --timestamps\n")
+
+    assert run("run.sh").returncode != 0
+    assert existing.read_text() == "older snapshot\n"
+    assert not any("--force-recreate" in step for step in calls())
+    assert list(archive.iterdir()) == [existing]

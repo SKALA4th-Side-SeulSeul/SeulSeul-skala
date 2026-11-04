@@ -173,6 +173,10 @@ refresh_backup() {
             schedule_part='• 자동 백업 상태 확인 불가'
             schedule_plain="$schedule_part"
             ;;
+        failed)
+            schedule_part="${c_red}✖${c_reset} 자동 백업 타이머 실패 · 8번으로 다시 등록"
+            schedule_plain='✖ 자동 백업 타이머 실패 · 8번으로 다시 등록'
+            ;;
         stale)
             schedule_part="${c_red}✖${c_reset} 자동 백업 경로가 맞지 않아 실패 중 · 8번으로 다시 등록"
             schedule_plain='✖ 자동 백업 경로가 맞지 않아 실패 중 · 8번으로 다시 등록'
