@@ -1050,6 +1050,8 @@ def test_daily_view_marks_multiple_links_from_one_source_with_position_and_refer
             title="같은 설문 제목",
             original_url="https://forms.gle/first",
             source_ref="C123:100.100",
+            source_position=1,
+            source_count=2,
         ),
         replace(
             board.items[0],
@@ -1057,6 +1059,8 @@ def test_daily_view_marks_multiple_links_from_one_source_with_position_and_refer
             title="같은 설문 제목",
             original_url="https://forms.gle/second",
             source_ref="C123:100.100",
+            source_position=2,
+            source_count=2,
         ),
     )
     blocks = build_daily_checklist_message(replace(board, items=items, pending_count=2))["blocks"]
@@ -1067,6 +1071,94 @@ def test_daily_view_marks_multiple_links_from_one_source_with_position_and_refer
     assert "[2/2]" in rows[1]["text"]["text"]
     assert "forms.gle/first" in str(rows[0])
     assert "forms.gle/second" in str(rows[1])
+
+
+@pytest.mark.parametrize("use_container", [True, False])
+@pytest.mark.parametrize("query", ["a" * 8000, "&" * 700], ids=["long", "escape_expands"])
+@pytest.mark.parametrize(
+    "source",
+    [PERMALINK, "", "https://example.test/" + "a" * 4000],
+    ids=["source", "no_source", "long_source"],
+)
+def test_daily_view_long_submission_link_keeps_valid_blocks_and_buttons(
+    use_container, query, source
+):
+    board = daily_board()
+    url = "https://forms.example.test/task?prefill=" + query
+    item = replace(board.items[0], original_url=url, source_permalink=source)
+    payload = build_daily_checklist_message(
+        replace(board, items=(item,)), use_container=use_container
+    )
+    blocks = payload["blocks"]
+    rows = [*blocks[0]["child_blocks"], *blocks[1:]] if use_container else blocks
+    for block in rows:
+        Block.parse(block).to_dict()
+    rendered = str(payload)
+    assert "제출 링크가 길어" in rendered
+    assert url not in rendered
+    assert "checklist_complete" in rendered and "checklist_refresh" in rendered
+    assert (PERMALINK in rendered) == (source == PERMALINK)
+    assert ("운영자에게 확인" in rendered) == (source != PERMALINK)
+    assert item.original_url == url
+
+
+@pytest.mark.parametrize("kind", ["reminder", "notice_result"])
+@pytest.mark.parametrize(
+    "source",
+    [PERMALINK, "", "https://example.test/" + "a" * 4000],
+    ids=["source", "no_source", "long_source"],
+)
+def test_long_submission_link_keeps_other_dm_blocks_and_close_button_valid(kind, source):
+    from types import SimpleNamespace
+
+    from seulseul.slack.views import build_notice_result_message, build_reminder_message
+
+    url = "https://forms.example.test/task?prefill=" + "&" * 700
+    if kind == "reminder":
+        value = SimpleNamespace(
+            item_id=uuid4(),
+            title="과제 제출",
+            url=url,
+            deadline=datetime(2026, 9, 30, tzinfo=timezone.utc),
+            source_permalink=source,
+        )
+        payload = build_reminder_message(value)
+    else:
+        value = Notice(
+            "TTEST",
+            "CNOTICE",
+            "100.1",
+            "raw",
+            url,
+            "https://forms.example.test/task",
+            source,
+            datetime(2026, 9, 20, tzinfo=timezone.utc),
+            "processing_failed",
+            last_error="분석 실패",
+        )
+        payload = build_notice_result_message(value)
+    for block in payload["blocks"]:
+        Block.parse(block).to_dict()
+    assert "제출 링크가 길어" in str(payload)
+    assert url not in str(payload)
+    assert (PERMALINK in str(payload)) == (source == PERMALINK)
+    assert ("운영자에게 확인" in str(payload)) == (source != PERMALINK)
+    assert payload["blocks"][1]["accessory"]["action_id"] == f"{kind}_close"
+
+
+@pytest.mark.parametrize("rendered_length", [3000, 3001])
+def test_submission_link_limit_counts_the_complete_rendered_section(rendered_length):
+    board = daily_board()
+    base = "https://forms.example.test/task?value="
+    title = "제출"
+    url = base + "a" * (rendered_length - len(f"📝 *<{base}|{title}>*"))
+    payload = build_daily_checklist_message(
+        replace(board, items=(replace(board.items[0], title=title, original_url=url),))
+    )
+    section = payload["blocks"][0]["child_blocks"][0]
+    Block.parse(section).to_dict()
+    assert (url in section["text"]["text"]) == (rendered_length == 3000)
+    assert ("제출 링크가 길어" in section["text"]["text"]) == (rendered_length > 3000)
 
 
 def test_empty_daily_view_keeps_empty_state_and_shows_last_updated_in_seoul():

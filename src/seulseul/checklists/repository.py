@@ -237,6 +237,15 @@ class SqlAlchemyChecklistRepository:
                 )
                 .order_by(NoticeModel.deadline_at, ChecklistModel.id)
             ).all()
+            source_links: dict[str, list[str]] = {}
+            for checklist, notice in rows:
+                source_ref = f"{notice.channel_id}:{notice.message_ts}"
+                source_links.setdefault(source_ref, []).append(checklist.canonical_url)
+            source_positions = {
+                (source_ref, url): (position, len(urls))
+                for source_ref, urls in source_links.items()
+                for position, url in enumerate(sorted(urls), start=1)
+            }
             items = [
                 ChecklistItem(
                     checklist.id,
@@ -247,6 +256,9 @@ class SqlAlchemyChecklistRepository:
                     notice.source_permalink,
                     checklist.completed_at is not None,
                     f"{notice.channel_id}:{notice.message_ts}",
+                    *source_positions[
+                        (f"{notice.channel_id}:{notice.message_ts}", checklist.canonical_url)
+                    ],
                 )
                 for checklist, notice in rows
             ]
@@ -267,16 +279,19 @@ class SqlAlchemyChecklistRepository:
                 now,
             )
             token = uuid4()
+            previous_hash = daily.content_hash if daily.status == "sent" else None
             daily.status = "sending"
             daily.lease_token = token
             daily.lease_until = now + timedelta(seconds=LEASE_SECONDS)
+            # Slack 편집 후 결과 저장 전에 중단되면 다음 동기화에서 현재 내용을 다시 보낸다.
+            daily.content_hash = None
             return DeliveryClaim(
                 token,
                 recipient.workspace_id,
                 recipient.user_id,
                 daily.dm_channel_id,
                 daily.message_ts,
-                daily.content_hash,
+                previous_hash,
                 board,
             )
 

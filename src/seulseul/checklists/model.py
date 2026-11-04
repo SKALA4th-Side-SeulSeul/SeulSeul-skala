@@ -74,7 +74,7 @@ class ChecklistModel(Base):
 
 
 class DailyChecklistMessageModel(Base):
-    """학생별 하루 한 건의 DM 주소와 전송 상태. 해지 시 DB 기록도 삭제한다."""
+    """학생별로 계속 갱신하는 DM의 주소와 전송 상태. 해지 시 DB 기록도 삭제한다."""
 
     __tablename__ = "daily_checklist_messages"
     __table_args__ = (
@@ -123,6 +123,8 @@ class ChecklistItem:
     completed: bool
     # 같은 Slack 원문에서 나온 링크들을 화면에서 구분하기 위한 내부 식별자.
     source_ref: str = ""
+    source_position: int = 1
+    source_count: int = 1
 
 
 @dataclass(frozen=True)

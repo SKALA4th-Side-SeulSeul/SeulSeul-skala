@@ -7,7 +7,9 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo
 
-from seulseul.checklists.model import ChecklistItem, DailyChecklistBoard
+from seulseul.checklists.model import DailyChecklistBoard
+
+SLACK_TEXT_LIMIT = 3000
 
 
 def build_reminder_message(reminder):
@@ -24,7 +26,7 @@ def build_reminder_message(reminder):
                 "type": "section",
                 "text": {
                     "type": "mrkdwn",
-                    "text": f"{_link_icon(reminder.url)} *<{_link(reminder.url)}|{title}>*",
+                    "text": _submission_text(reminder.url, title, reminder.source_permalink),
                 },
                 "accessory": {
                     "type": "button",
@@ -57,7 +59,12 @@ def build_notice_result_message(notice):
         if success and notice.analysis
         else None
     )
-    details = f"📝 *<{_link(notice.original_url)}|{escape(title, quote=False).replace('|', '｜')}>*"
+    details = _submission_text(
+        notice.original_url,
+        escape(title, quote=False).replace("|", "｜"),
+        notice.source_permalink,
+        icon="📝",
+    )
     blocks = [
         {"type": "section", "text": {"type": "plain_text", "text": heading}},
         {
@@ -104,7 +111,7 @@ def build_notice_result_message(notice):
             {
                 "type": "context",
                 "elements": [
-                    {"type": "mrkdwn", "text": f"<{_link(notice.source_permalink)}|원문 보기>"}
+                    {"type": "mrkdwn", "text": _source_text(notice.source_permalink, "원문 보기")}
                 ],
             }
         )
@@ -130,11 +137,6 @@ def build_daily_checklist_message(
     weekday = "월화수목금토일"[refreshed.weekday()]
     view_hint += f" · 마지막 갱신 {refreshed:%m/%d}({weekday})"
     rows: list[dict[str, Any]] = []
-    source_groups: dict[str, list[ChecklistItem]] = {}
-    for item in board.items:
-        source_ref = item.source_ref or item.source_permalink
-        if source_ref:
-            source_groups.setdefault(source_ref, []).append(item)
 
     def button(label: str, operation: str, item_id: str | None = None) -> dict[str, Any]:
         value = {"daily": str(board.id)}
@@ -161,11 +163,8 @@ def build_daily_checklist_message(
         )
     for item in board.items:
         title = _short_title(item.title)
-        source_ref = item.source_ref or item.source_permalink
-        siblings = source_groups.get(source_ref, [])
-        if len(siblings) > 1:
-            position = siblings.index(item) + 1
-            duplicate_label = f"[{position}/{len(siblings)}] "
+        if item.source_count > 1:
+            duplicate_label = f"[{item.source_position}/{item.source_count}] "
             metadata_label = _link_reference(item.original_url)
         else:
             duplicate_label = ""
@@ -177,14 +176,16 @@ def build_daily_checklist_message(
         control["accessibility_label"] = (
             f"{title}: {'완료 취소' if item.completed else '완료로 표시'}"
         )
+        deadline_text = f"· {item.deadline_at.astimezone(seoul):%m/%d %H:%M} 마감 · "
         rows.extend(
             [
                 {
                     "type": "section",
                     "text": {
                         "type": "mrkdwn",
-                        "text": f"{_link_icon(item.original_url)} "
-                        f"*<{_link(item.original_url)}|{duplicate_label}{link_label}>*",
+                        "text": _submission_text(
+                            item.original_url, duplicate_label + link_label, item.source_permalink
+                        ),
                     },
                     "accessory": control,
                 },
@@ -194,8 +195,10 @@ def build_daily_checklist_message(
                         {"type": "plain_text", "text": metadata_label},
                         {
                             "type": "mrkdwn",
-                            "text": f"· {item.deadline_at.astimezone(seoul):%m/%d %H:%M} 마감 · "
-                            f"<{_link(item.source_permalink)}|원문>",
+                            "text": deadline_text
+                            + _source_text(
+                                item.source_permalink, limit=SLACK_TEXT_LIMIT - len(deadline_text)
+                            ),
                         },
                     ],
                 },
@@ -254,6 +257,28 @@ def build_daily_checklist_message(
 
 def _link(url: str) -> str:
     return url.replace("|", "%7C").replace("&", "&amp;").replace("<", "%3C").replace(">", "%3E")
+
+
+def _source_link(url: str, label: str, limit: int = SLACK_TEXT_LIMIT) -> str | None:
+    rendered = f"<{_link(url)}|{label}>"
+    return rendered if url and len(rendered) <= limit else None
+
+
+def _source_text(url: str, label: str = "원문", *, limit: int = SLACK_TEXT_LIMIT) -> str:
+    return _source_link(url, label, limit) or ("원문 링크 표시 불가" if url else "원문 링크 없음")
+
+
+def _submission_text(url: str, label: str, source: str, *, icon: str | None = None) -> str:
+    """URL을 잘라 목적지를 바꾸지 않고 Slack의 실제 표시 길이에 맞춘다."""
+    prefix = f"{icon or _link_icon(url)} *"
+    rendered = f"{prefix}<{_link(url)}|{label}>*"
+    if len(rendered) <= SLACK_TEXT_LIMIT:
+        return rendered
+    note = "\n제출 링크가 길어 공지 원문에서 확인해 주세요."
+    source_link = _source_link(source, label, SLACK_TEXT_LIMIT - len(prefix) - len(note) - 1)
+    if source_link:
+        return f"{prefix}{source_link}*{note}"
+    return f"{prefix}{label}*\n제출 링크가 길어 표시할 수 없어요. 운영자에게 확인해 주세요."
 
 
 def _short_title(title: str) -> str:

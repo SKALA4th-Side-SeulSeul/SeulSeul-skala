@@ -416,6 +416,23 @@ def test_reminder_window_and_restart(daily_system, hours, count):
     assert len(messenger.reminders) == count
 
 
+def test_long_reminder_link_uses_source_from_stored_notice(daily_system):
+    from seulseul.slack.views import build_reminder_message
+
+    factory, _, messenger, _, service = daily_system
+    add_student(factory)
+    source = "https://workspace.slack.com/archives/CALL/p1001"
+    add_notice(
+        factory,
+        original_url="https://forms.example.test/task?prefill=" + "a" * 8000,
+        source_permalink=source,
+        deadline_at=NOW + timedelta(hours=2),
+    )
+    service.run_due()
+    payload = build_reminder_message(messenger.reminders[0])
+    assert source in str(payload) and "제출 링크가 길어" in str(payload)
+
+
 @pytest.mark.parametrize("action", ["close", "complete"])
 def test_reminder_action_only_changes_own_selected_item(daily_system, action):
     factory, _, messenger, _, service = daily_system
@@ -1040,6 +1057,91 @@ def test_expiry_and_class_change_refresh_visibility_without_resetting_completion
         assert session.get(ChecklistModel, item.id).completed_at is not None
 
 
+def test_source_link_numbers_survive_pagination_and_completion_filters(daily_system):
+    from seulseul.slack.views import build_daily_checklist_message
+
+    factory, _, messenger, _, service = daily_system
+    add_student(factory)
+    for index in range(6):
+        add_notice(
+            factory,
+            message_ts="100.1",
+            title="같은 설문 제목",
+            original_url=f"https://forms.gle/task{index}",
+            canonical_url=f"https://forms.gle/task{index}",
+        )
+    service.run_due()
+    daily = get_daily(factory)[0]
+    first = messenger.sent[0][1]
+
+    def labels(board):
+        rows = build_daily_checklist_message(board)["blocks"][0]["child_blocks"]
+        return {
+            json.loads(row["accessory"]["value"])["item"]: row["text"]["text"]
+            for row in rows
+            if row.get("accessory")
+        }
+
+    initial = labels(first)
+    assert all("/6]" in text for text in initial.values())
+    click(service, daily, "next")
+    second = messenger.updated[-1][2]
+    initial.update(labels(second))
+    assert len(initial) == 6 and all("/6]" in text for text in initial.values())
+    last_item = second.items[0]
+    payload = build_daily_checklist_message(second)
+    assert last_item.original_url.removeprefix("https://") in str(payload)
+    click(service, daily, "complete", last_item.id)
+    assert labels(messenger.updated[-1][2]) == {
+        str(item.id): initial[str(item.id)] for item in first.items
+    }
+    click(service, daily, "completed")
+    assert labels(messenger.updated[-1][2]) == {str(last_item.id): initial[str(last_item.id)]}
+
+
+def test_stored_long_url_does_not_block_existing_dm_or_completion(daily_system):
+    from slack_sdk.models.blocks import Block
+
+    from seulseul.slack.client import SlackChecklistClient
+
+    class ValidatingSlack:
+        updates = 0
+
+        def conversations_open(self, **kwargs):
+            return {"channel": {"id": "DUONE"}}
+
+        def chat_postMessage(self, **kwargs):
+            return {"ts": "100.1"}
+
+        def chat_update(self, **kwargs):
+            for block in kwargs["blocks"]:
+                for row in block.get("child_blocks", [block]):
+                    Block.parse(row).to_dict()
+            self.updates += 1
+            return {"ts": "100.1"}
+
+    factory, repository, _, clock, _ = daily_system
+    add_student(factory)
+    add_notice(factory)
+    api = ValidatingSlack()
+    service = DailyChecklistService(
+        repository, SlackChecklistClient(api), WORKSPACE, TARGETS, clock=lambda: clock[0]
+    )
+    service.run_due()
+    daily = get_daily(factory)[0]
+    with factory() as session:
+        item_id = session.scalar(select(ChecklistModel.id))
+    url = "https://forms.example.test/long?prefill=" + "a" * 8000
+    notice_id = add_notice(factory, original_url=url)
+    service.run_due()
+    assert get_daily(factory)[0].status == "sent" and api.updates == 1
+    assert click(service, daily, "complete", item_id)
+    assert api.updates == 2
+    with factory() as session:
+        assert session.get(ChecklistModel, item_id).completed_at is not None
+        assert session.get(NoticeModel, notice_id).original_url == url
+
+
 def test_pagination_and_filters_do_not_create_extra_messages(daily_system):
     factory, _, messenger, _, service = daily_system
     add_student(factory)
@@ -1067,6 +1169,46 @@ def test_delivery_lease_blocks_parallel_send_and_unknown_result_blocks_resend(da
     service.run_due()
     assert messenger.sent == []
     assert get_daily(factory)[0].status == "uncertain"
+
+
+@pytest.mark.parametrize("interruption", ["crash", "uncertain_error"])
+@pytest.mark.parametrize("legacy_hash", [False, True])
+def test_interrupted_checklist_update_reapplies_current_content(
+    daily_system, interruption, legacy_hash
+):
+    factory, repository, messenger, clock, service = daily_system
+    add_student(factory)
+    notice_id = add_notice(factory, title="A")
+    service.run_due()
+    original = get_daily(factory)[0]
+    recipient = repository.recipient(WORKSPACE, "UONE")
+    with factory() as session, session.begin():
+        session.get(NoticeModel, notice_id).title = "B"
+    claim = repository.prepare_delivery(recipient, TARGETS, clock[0])
+    messenger.update(claim.channel_id, claim.message_ts, claim.board)
+    # Slack은 B로 편집됐지만 DB에 결과를 저장하기 전에 중단되거나 응답이 유실됐다.
+    if interruption == "uncertain_error":
+        repository.fail_delivery(
+            claim, ChecklistDeliveryError("connection_lost", uncertain=True), clock[0]
+        )
+    with factory() as session, session.begin():
+        session.get(NoticeModel, notice_id).title = "A"
+        if legacy_hash:
+            # 배포 이전 버전이 마지막 성공 hash를 그대로 남긴 상태도 복구한다.
+            daily = session.get(DailyChecklistMessageModel, original.id)
+            daily.content_hash = original.content_hash
+    clock[0] += timedelta(minutes=4)
+    restarted = DailyChecklistService(
+        repository, messenger, WORKSPACE, TARGETS, clock=lambda: clock[0]
+    )
+    restarted.run_due()
+    restarted.run_due()
+    assert [board.items[0].title for _, _, board in messenger.updated] == ["B", "A"]
+    assert all(
+        update[:2] == (original.dm_channel_id, original.message_ts) for update in messenger.updated
+    )
+    assert len(messenger.sent) == 1
+    assert get_daily(factory)[0].status == "sent"
 
 
 def test_missing_explicit_delivery_does_not_create_replacement(daily_system):

@@ -32,6 +32,7 @@ class Reminder:
     url: str
     deadline: datetime
     fingerprint: str
+    source_permalink: str = ""
 
 
 class ReminderRepository:
@@ -102,7 +103,9 @@ class ReminderRepository:
             ):
                 return None
             fingerprint = hashlib.sha256(
-                repr((notice.title, notice.original_url, deadline)).encode()
+                repr(
+                    (notice.title, notice.original_url, deadline, notice.source_permalink)
+                ).encode()
             ).hexdigest()
             if deleting:
                 operation = "delete"
@@ -130,6 +133,7 @@ class ReminderRepository:
                 notice.original_url,
                 deadline or now,
                 fingerprint,
+                notice.source_permalink,
             )
 
     def finish(self, reminder, *, channel=None, ts=None, missing=False):
