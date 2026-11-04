@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/슬슬_로고.jpeg" alt="체크리스트를 든 슬슬 로고" width="160">
+  <img src="docs/assets/logo.jpeg" alt="체크리스트를 든 슬슬 로고" width="160">
 
   <h1>슬슬 · SeulSeul</h1>
   <p><strong>Slack 공지를 학생마다 해야 할 일로 정리하는 체크리스트 봇</strong></p>
@@ -111,6 +111,8 @@ nano .env            # 운영 값 입력
 
 ## 공지 재처리와 로그
 
+재배포는 대상 서비스를 중지한 뒤 최종 로그를 보관합니다. `./run.sh postgres`도 DB만 잠시 중지해 로그를 확보한 후 준비하므로, 실행 중인 봇의 DB 연결이 잠시 끊길 수 있습니다. 같은 컨테이너의 보관본은 갱신하고, 현재 로그와 겹치는 기록은 검색에서 중복 집계하지 않습니다.
+
 일시적인 AI·연결 장애는 **5분 → 15분 → 1시간** 간격으로 최대 3회 자동 재처리합니다. 계속 실패하면 `./admin.sh retry`에서 번호를 확인하고 `./admin.sh retry N`으로 다시 분석합니다. AI 대신 제목·요약·마감일을 직접 입력하거나 봇이 없는 채널의 공지를 등록할 때는 `./admin.sh notice`를 사용합니다. [수동 공지 절차](docs/RUNBOOK.md#운영자-수동-공지-처리)
 
 `./view.sh logs bot`은 최근 로그를 읽기 쉬운 형식으로 보여 줍니다. 관리 콘솔 4번 또는 `./view.sh logs search`로 봇·OAuth·ngrok·DB·수동 공지 기록 전체에서 검색합니다. 예: `./view.sh logs search --from "2026-10-26 09:00" --to "2026-10-26 18:00" --user "홍길동" --action "완료" --text "공지"`. 시각은 한국 시간이며 기본 결과는 `시각 | 상태 | 서비스 | 사용자 | 작업 | 결과`로 표시합니다. 같은 체크리스트 버튼 시도의 접수·검증·결과는 한 줄로 묶습니다. 사용자 정보가 기록되지 않은 행은 사용자 검색에 나오지 않습니다. 기본 최신 100건을 보여 주고 `--all`은 모든 검색 결과, `--raw`는 원본, `--service bot`은 서비스별 검색입니다. 재배포 전 컨테이너별 로그는 저장소 밖 `~/logs/archive/`에 보관됩니다. 이 기능을 적용하기 전에 이미 삭제된 컨테이너의 로그는 복구할 수 없습니다. 수동 공지 처리 로그는 `./view.sh logs manual`에서도 봅니다. 체크리스트 버튼 오류는 `--raw` 로그의 `trace_id`로 수신·검증·결과를 대조합니다. [체크리스트 버튼 오류 로그 확인](docs/RUNBOOK.md#체크리스트-버튼-오류-로그-확인)
@@ -132,3 +134,6 @@ nano .env            # 운영 값 입력
 | [코드 읽기 가이드](docs/CODE_GUIDE.md) · [구성도](docs/diagrams/seulseul-architecture.svg) | 구현 진입점과 전체 구조 |
 | [DB 접근](docs/DB-ACCESS.md) · [운영 환경](docs/DB-TODO.md) | SSH 터널과 서버 준비 |
 | [작업 현황](docs/PLANS.md) · [결정 기록](docs/DECISIONS.md) | 미검증 항목과 정책 근거 |
+| [완료된 계획](docs/archive/plans) · [과거 설계](docs/archive/designs) | 구현 당시 기록. 현재 운영 명령은 RUNBOOK 기준 |
+
+문서 이미지는 `docs/assets/`, 구성도는 `docs/diagrams/`에 둡니다. 실행 코드는 `src/seulseul/`, 운영 보조 파일은 `scripts/`, 자동 검증은 `tests/`에서 찾을 수 있습니다.

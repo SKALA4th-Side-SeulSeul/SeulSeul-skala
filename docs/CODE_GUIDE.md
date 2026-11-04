@@ -131,6 +131,8 @@ AI 요청 형식은 `ai/client.py`, 결과의 의미 검증은 `ai/service.py`�
 | Slack API | `slack/client.py` | Web API·DM 전송·메시지 갱신·삭제 | Slack 호출은 이 경계 안에 둠 |
 | 화면 | `slack/views.py` | Block Kit과 표시 문자열 | 화면 문구 변경 시 `BOARD_PRESENTATION_VERSION` 확인 |
 | 공지 | `notices/service.py` | 링크·채널·원본 버전·대상·AI 상태 | 수정·삭제 경합과 재시도 규칙의 중심 |
+| URL | `notices/urls.py` | 링크 추출·정규화 순수 함수 | AI·수동 콘솔도 이 모듈에서 직접 가져옴 |
+| 수동 콘솔 | `notices/manual_console.py`, `manual_edit.py`, `console_input.py` | 등록·수정·삭제 화면과 공통 입력·취소·표시 | CLI 경로·붙여넣기·확인 절차 유지 |
 | 공지 DB | `notices/repository.py`, `notices/model.py` | 원본·공지 조회/저장·이벤트 적용 | 트랜잭션·잠금 영향 확인 |
 | AI 호출 | `ai/client.py` | Ollama/NVIDIA HTTP 요청, timeout, 재시도 | 비밀값·원문을 로그에 남기지 않음 |
 | AI 규칙 | `ai/service.py`, `ai/deadline.py` | 프롬프트, JSON/날짜/근거 검증 | 시간대와 원문 근거 테스트 추가 |
@@ -140,6 +142,7 @@ AI 요청 형식은 `ai/client.py`, 결과의 의미 검증은 `ai/service.py`�
 | 반복 작업 | `jobs/tasks.py`, `jobs/scheduler.py` | 공지 재시도·체크리스트 갱신 | 업무 규칙을 scheduler에 복제하지 않음 |
 | 설정/DB | `config.py`, `database.py` | 환경변수 검증·세션/엔진 | 다른 모듈에서 `os.getenv()` 사용 금지 |
 | OAuth | `oauth_server.py`, `oauth_wsgi.py` | `/healthz`, `/slack/install`, callback | 공개 경로는 OAuth만, 설치 파일은 전용 볼륨 |
+| 로그 조회 | 루트 `view.sh`, `scripts/log_format.awk`, `scripts/log_search.py` | 조회 명령·스트림 표시·현재/보관 로그 검색 | 출력 변환과 조회 명령을 분리 |
 
 ## 6. 바꾸려는 내용별 시작점
 

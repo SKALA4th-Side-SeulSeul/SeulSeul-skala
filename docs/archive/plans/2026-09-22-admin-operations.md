@@ -1,6 +1,6 @@
 # 관리자 운영 도구 개선 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
+> 완료된 과거 계획·설계의 보관본입니다. 현재 명령은 [RUNBOOK](../../RUNBOOK.md), 남은 작업은 [PLANS](../../PLANS.md)를 따릅니다. 본문의 옛 경로는 당시 구현 기록입니다.
 
 **Goal:** 운영자가 공지 상태를 한 화면에서 확인하고, 번호 선택만으로 AI 재처리·수동 공지 관리를 실행할 수 있는 운영 도구와 사용 문서를 제공한다.
 

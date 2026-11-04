@@ -1,6 +1,8 @@
 # 관리자 공지 분석 DM 구현 계획
 
-Spec: `docs/superpowers/specs/2026-10-26-admin-notice-monitoring-design.md`
+> 완료된 과거 계획·설계의 보관본입니다. 현재 명령은 [RUNBOOK](../../RUNBOOK.md), 남은 작업은 [PLANS](../../PLANS.md)를 따릅니다. 본문의 옛 경로는 당시 구현 기록입니다.
+
+Spec: [관리자 공지 분석 DM 설계](../designs/2026-10-26-admin-notice-monitoring-design.md)
 
 ## 파일과 경계
 
