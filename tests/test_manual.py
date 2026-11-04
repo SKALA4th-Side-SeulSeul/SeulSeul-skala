@@ -225,7 +225,8 @@ def test_interactive_cancel_does_not_truncate_multiple_links(editor_system):
     assert repository.recent(10) == before
 
 
-def test_interactive_edit_updates_only_selected_link_from_multi_link_source():
+@pytest.mark.parametrize("source_channel", ["C123ABC4567", "C0NOBOT0001"])
+def test_interactive_edit_updates_only_selected_link_from_multi_link_source(source_channel):
     from seulseul.notices.manual_edit import run_interactive
 
     repository = InMemoryNoticeRepository(100)
@@ -239,10 +240,11 @@ def test_interactive_edit_updates_only_selected_link_from_multi_link_source():
     analyzer.analyze.return_value = analysis
     service = NoticeService({"C123ABC4567"}, repository=repository, analyzer=analyzer)
     text = "두 링크 https://forms.example/first 및 https://forms.example/second"
+    source_url = SOURCE_URL.replace("C123ABC4567", source_channel)
     service.record_channel_message(
         build_manual_event("C123ABC4567", MESSAGE_TS, text, kind="created"),
         workspace_id="T123ABC4567",
-        source_permalink=SOURCE_URL,
+        source_permalink=source_url,
     )
     answers = iter(["1", "첫 번째만 수정", "", "", "", "y"])
 
@@ -252,6 +254,8 @@ def test_interactive_edit_updates_only_selected_link_from_multi_link_source():
     unchanged = next(notice for notice in notices if notice.original_url.endswith("first"))
     assert changed.analysis.title == "첫 번째만 수정"
     assert unchanged.analysis.title == "같은 제목"
+    assert all(notice.source_permalink == source_url for notice in notices)
+    assert all(notice.channel_id == "C123ABC4567" for notice in notices)
     assert {notice.original_url for notice in notices} == {
         "https://forms.example/first",
         "https://forms.example/second",

@@ -1,12 +1,12 @@
 """설정 채널의 Slack 메시지에서 링크별 공지를 수집한다."""
 
 import logging
-import re
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any, Protocol
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from seulseul.ai.client import AiClientError
@@ -18,13 +18,11 @@ from seulseul.notices.repository import (
     InMemoryNoticeRepository,
     NoticeRepository,
 )
+from seulseul.notices.urls import canonicalize_url, extract_notice_urls
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_STORED_NOTICES = 50
-NOTICE_URL_HOST_LABELS = frozenset(("form", "forms", "docs"))
-URL_PATTERN = re.compile(r"https?://[^\s<>|]+", re.IGNORECASE)
-URL_TRAILING_PUNCTUATION = ".,;:!?)]}"
 SEOUL_TIMEZONE = ZoneInfo("Asia/Seoul")
 AUTO_RETRY_DELAYS = (300, 900, 3600)
 
@@ -41,36 +39,6 @@ class NoticeRetryError(Exception):
         self.auto_retryable = auto_retryable
 
 
-def extract_notice_urls(text: str) -> tuple[tuple[str, str], ...]:
-    """원문에서 처리 대상 URL과 canonical URL 쌍을 원래 순서대로 반환한다."""
-    links: list[tuple[str, str]] = []
-    seen: set[str] = set()
-    for match in URL_PATTERN.finditer(text):
-        original_url = match.group(0).rstrip(URL_TRAILING_PUNCTUATION)
-        try:
-            parsed = urlsplit(original_url)
-            if not parsed.hostname:
-                continue
-        except ValueError:
-            continue
-        hostname_labels = (parsed.hostname or "").lower().rstrip(".").split(".")
-        if not NOTICE_URL_HOST_LABELS.intersection(hostname_labels):
-            continue
-        canonical_url = canonicalize_url(original_url)
-        if canonical_url in seen:
-            continue
-        seen.add(canonical_url)
-        links.append((original_url, canonical_url))
-    return tuple(links)
-
-
-def canonicalize_url(url: str) -> str:
-    """중복 판정을 위해 scheme·host를 소문자로 만들고 query와 fragment를 제거한다."""
-    parsed = urlsplit(url)
-    path = parsed.path.rstrip("/") or "/"
-    return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), path, "", ""))
-
-
 class NoticeService:
     def __init__(
         self,
@@ -82,6 +50,7 @@ class NoticeService:
         on_result: Callable[[Notice], None] = lambda notice: None,
         permalink_resolver: Callable[[str, str], str] | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        retry_channel_ids: Collection[str] = (),
     ) -> None:
         if not allowed_channel_ids:
             raise ValueError("공지 채널 ID를 하나 이상 설정해야 합니다.")
@@ -90,6 +59,7 @@ class NoticeService:
                 f"max_stored_notices는 1 이상이어야 합니다. 전달된 값: {max_stored_notices}"
             )
         self._allowed_channel_ids = frozenset(allowed_channel_ids)
+        self._retry_channel_ids = self._allowed_channel_ids.union(retry_channel_ids)
         self._analyzer = analyzer
         self._repository = repository or InMemoryNoticeRepository(max_stored_notices)
         self._on_change = on_change
@@ -112,6 +82,79 @@ class NoticeService:
     @staticmethod
     def needs_permalink(event: NoticeMessageEvent) -> bool:
         return event.kind != "deleted" and bool(extract_notice_urls(event.text))
+
+    def prepare_registration(
+        self,
+        event: Mapping[str, Any],
+        *,
+        workspace_id: str,
+        source_permalink: str,
+    ) -> list[Notice]:
+        """등록 내용을 메모리에서 분석한다. 승인 전 DB·알림·원본 예약을 변경하지 않는다."""
+        parsed = self.parse_event(event, None)
+        if parsed is None or parsed.kind != "created":
+            raise ValueError("등록할 새 공지 원문과 제출 링크가 필요합니다.")
+        preview = NoticeService(
+            self._allowed_channel_ids,
+            analyzer=self._analyzer,
+            repository=InMemoryNoticeRepository(len(extract_notice_urls(parsed.text))),
+            clock=self._clock,
+        )
+        return preview.record_channel_message(
+            event, workspace_id=workspace_id, source_permalink=source_permalink
+        )
+
+    def save_registration(
+        self,
+        prepared: list[Notice],
+        manual_analyses: Mapping[str, NoticeAnalysis],
+    ) -> list[Notice]:
+        """확인한 링크들을 한 이벤트로 저장하며 입력 중 선점된 원본은 덮어쓰지 않는다."""
+        if not prepared:
+            raise ValueError("저장할 공지 분석 결과가 없습니다.")
+        first = prepared[0]
+        source = (first.workspace_id, first.channel_id, first.message_ts, first.text)
+        links = extract_notice_urls(first.text)
+        if (
+            first.channel_id not in self._allowed_channel_ids
+            or any((n.workspace_id, n.channel_id, n.message_ts, n.text) != source for n in prepared)
+            or [(n.original_url, n.canonical_url) for n in prepared] != list(links)
+            or not manual_analyses.keys() <= {canonical for _, canonical in links}
+        ):
+            raise ValueError("미리보기의 원문과 제출 링크를 보존해야 합니다.")
+        results = []
+        for notice in prepared:
+            analysis = manual_analyses.get(notice.canonical_url)
+            if analysis is not None:
+                notice = self._build_notice(
+                    workspace_id=notice.workspace_id,
+                    channel_id=notice.channel_id,
+                    message_ts=notice.message_ts,
+                    text=notice.text,
+                    original_url=notice.original_url,
+                    canonical_url=notice.canonical_url,
+                    source_permalink=notice.source_permalink,
+                    posted_at=notice.posted_at,
+                    analysis_override=analysis,
+                )
+            if notice.processing_status != "processed" or notice.analysis is None:
+                raise ValueError("모든 제출 링크의 분석 결과를 확인해야 합니다.")
+            results.append(notice)
+        event = NoticeMessageEvent(
+            first.channel_id, first.message_ts, Decimal(first.message_ts), "created", first.text
+        )
+        if not self._repository.begin_event(first.workspace_id, event, require_new_source=True):
+            return []
+        changed = self._repository.apply_event(first.workspace_id, event, results)
+        if changed:
+            self._on_change()
+            if self._analyzer is not None:
+                # 수동 보완은 콘솔에서 확인한다. 이미 해결한 미리보기 실패를 재처리 DM으로
+                # 보내거나 수동 입력을 AI 성공으로 표시하지 않는다.
+                for notice in prepared:
+                    if notice.canonical_url not in manual_analyses:
+                        self._notify_result(notice)
+        return changed or []
 
     def record_channel_message(
         self,
@@ -353,7 +396,7 @@ class NoticeService:
         if self._analyzer is None:
             return
         for original in self._repository.due_retries(
-            self._clock(), self._allowed_channel_ids, workspace_id, 10
+            self._clock(), self._retry_channel_ids, workspace_id, 10
         ):
             if should_stop():
                 break

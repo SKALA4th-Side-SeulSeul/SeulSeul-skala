@@ -26,6 +26,7 @@ from seulseul.config import (
     load_database_settings,
     load_notice_targets,
     load_slack_settings,
+    without_slack_oauth_environment,
 )
 from seulseul.database import create_database_engine, create_session_factory
 from seulseul.jobs.scheduler import ChecklistScheduler
@@ -53,6 +54,7 @@ def create_notice_service(
     on_change: Callable[[], None] = lambda: None,
     permalink_resolver: Callable[[str, str], str] | None = None,
     on_result: Callable[[Notice], None] = lambda notice: None,
+    retry_channel_ids: tuple[str, ...] = (),
 ) -> NoticeService:
     if ai_settings is None:
         logger.info("AI_PROVIDER가 비어 있어 원문 링크만 수집합니다.")
@@ -61,6 +63,7 @@ def create_notice_service(
             repository=repository,
             on_change=on_change,
             on_result=on_result,
+            retry_channel_ids=retry_channel_ids,
         )
 
     client = OpenAICompatibleChatClient(
@@ -85,6 +88,7 @@ def create_notice_service(
         on_change=on_change,
         on_result=on_result,
         permalink_resolver=permalink_resolver,
+        retry_channel_ids=retry_channel_ids,
     )
 
 
@@ -94,7 +98,8 @@ def create_app(
     student_service: StudentService,
 ) -> App:
     # App을 만들 때 Bolt가 auth.test로 Bot 토큰을 검증하므로 네트워크 연결이 필요하다.
-    app = App(token=settings.bot_token)
+    with without_slack_oauth_environment():
+        app = App(token=settings.bot_token)
     register_handlers(app, notice_service, student_service)
     return app
 
@@ -125,6 +130,7 @@ def main() -> None:
         (wakeup := Event()).set,
         SlackWebApiClient.from_token(slack_settings.bot_token).get_message_permalink,
         messenger.notify_notice_result,
+        retry_channel_ids=slack_settings.manual_notice_channels,
     )
     checklist_service = DailyChecklistService(
         SqlAlchemyChecklistRepository(session_factory),

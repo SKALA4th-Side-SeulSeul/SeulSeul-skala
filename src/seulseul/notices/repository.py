@@ -77,6 +77,7 @@ class NoticeRepository(Protocol):
         event: NoticeMessageEvent,
         *,
         expected_notice: Notice | None = None,
+        require_new_source: bool = False,
     ) -> bool: ...
 
     def apply_event(
@@ -223,10 +224,15 @@ class InMemoryNoticeRepository:
         event: NoticeMessageEvent,
         *,
         expected_notice: Notice | None = None,
+        require_new_source: bool = False,
     ) -> bool:
         key = (workspace_id, event.channel_id, event.message_ts)
         with self._lock:
             state = self._sources.get(key)
+            if require_new_source and (
+                state is not None or any(_source_key(n) == key for n in self._notices)
+            ):
+                return False
             if expected_notice is not None:
                 active = [
                     n for n in self._notices if _source_key(n) == key and n.deleted_at is None
@@ -434,9 +440,24 @@ class SqlAlchemyNoticeRepository:
         event: NoticeMessageEvent,
         *,
         expected_notice: Notice | None = None,
+        require_new_source: bool = False,
     ) -> bool:
         key = (workspace_id, event.channel_id, event.message_ts)
         with self._session_factory() as session, session.begin():
+            if (
+                require_new_source
+                and session.scalar(
+                    select(NoticeModel.id)
+                    .where(
+                        NoticeModel.workspace_id == workspace_id,
+                        NoticeModel.channel_id == event.channel_id,
+                        NoticeModel.message_ts == event.message_ts,
+                    )
+                    .limit(1)
+                )
+                is not None
+            ):
+                return False
             if expected_notice is not None:
                 # 사용자 입력 중에는 잠그지 않고, 저장 직전 원본 잠금 아래 스냅샷을 비교한다.
                 source = session.get(NoticeSourceModel, key, with_for_update=True)
@@ -452,7 +473,7 @@ class SqlAlchemyNoticeRepository:
                 ).all()
                 if expected_notice not in [_to_notice(model) for model in active]:
                     return False
-            session.execute(
+            inserted = session.execute(
                 insert(NoticeSourceModel)
                 .values(
                     workspace_id=workspace_id,
@@ -463,7 +484,10 @@ class SqlAlchemyNoticeRepository:
                     applied=False,
                 )
                 .on_conflict_do_nothing(index_elements=["workspace_id", "channel_id", "message_ts"])
-            )
+                .returning(NoticeSourceModel.workspace_id)
+            ).scalar_one_or_none()
+            if require_new_source and inserted is None:
+                return False
             source = session.get(NoticeSourceModel, key, with_for_update=True)
             if source.revision > event.revision or (
                 source.revision == event.revision

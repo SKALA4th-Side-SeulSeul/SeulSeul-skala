@@ -26,12 +26,8 @@ from seulseul.notices.model import Notice, NoticeModel, NoticeSourceModel
 from seulseul.notices.repository import InMemoryNoticeRepository, SqlAlchemyNoticeRepository
 from seulseul.notices.retry import main as retry_main
 from seulseul.notices.retry import run_command
-from seulseul.notices.service import (
-    NoticeRetryError,
-    NoticeService,
-    canonicalize_url,
-    extract_notice_urls,
-)
+from seulseul.notices.service import NoticeRetryError, NoticeService
+from seulseul.notices.urls import canonicalize_url, extract_notice_urls
 
 ALLOWED_CHANNEL = "C0000000001"
 WORKSPACE_ID = "T0000000001"
@@ -268,6 +264,106 @@ def test_configured_recent_notices_filter_before_limit(notice_repository):
         replace(first, channel_id="COTHER", posted_at=first.posted_at + timedelta(days=1))
     )
     assert service.recent_notices(1, configured_only=True) == [first]
+
+
+def test_registration_preview_waits_for_approval_and_saves_all_links(notice_repository):
+    notifications = []
+    changes = []
+    analyzer = FakeAnalyzer()
+    service = NoticeService(
+        {ALLOWED_CHANNEL},
+        repository=notice_repository,
+        analyzer=analyzer,
+        on_result=notifications.append,
+        on_change=lambda: changes.append(True),
+    )
+    event = channel_message(
+        text="9월 20일까지 https://forms.example.test/one https://forms.example.test/two"
+    )
+    prepared = service.prepare_registration(
+        event, workspace_id=WORKSPACE_ID, source_permalink=PERMALINK
+    )
+    assert len(prepared) == len(analyzer.calls) == 2
+    assert notice_repository.source_notices(WORKSPACE_ID, ALLOWED_CHANNEL, MESSAGE_TS) == []
+    assert service.pending_sources(10) == []
+    assert notifications == changes == []
+
+    saved = service.save_registration(prepared, {})
+
+    assert len(saved) == 2
+    assert len(analyzer.calls) == 2
+    assert len(service.recent_notices(10)) == 2
+    assert len(changes) == 1
+    assert notifications == prepared
+    assert service.save_registration(prepared, {}) == []
+    assert len(changes) == 1 and len(notifications) == 2
+
+
+@pytest.mark.parametrize("conflict", ["edited", "deleted", "processing", "auto_retry", "legacy"])
+def test_registration_rejects_source_claimed_while_operator_was_reviewing(
+    notice_repository, conflict
+):
+    now = [datetime(2026, 9, 16, tzinfo=SEOUL)]
+    analyzer = FakeAnalyzer(AiClientError("일시 장애", auto_retryable=True))
+    service = NoticeService(
+        {ALLOWED_CHANNEL},
+        repository=notice_repository,
+        analyzer=analyzer,
+        clock=lambda: now[0],
+    )
+    prepared = service.prepare_registration(
+        channel_message(),
+        workspace_id=WORKSPACE_ID,
+        source_permalink=PERMALINK,
+    )
+    if conflict == "processing":
+        assert notice_repository.begin_event(
+            WORKSPACE_ID, service.parse_event(channel_message(), None)
+        )
+    elif conflict == "legacy":
+        notice_repository.add(prepared[0])
+    else:
+        record(service)
+        if conflict == "edited":
+            record(
+                service,
+                changed_message(
+                    "새 본문 https://forms.example.test/task https://forms.example.test/two"
+                ),
+            )
+        elif conflict == "deleted":
+            record(service, deleted_message())
+        else:
+            analyzer.error = None
+            now[0] += timedelta(minutes=6)
+            service.run_retries(WORKSPACE_ID)
+    before = notice_repository.source_notices(WORKSPACE_ID, ALLOWED_CHANNEL, MESSAGE_TS)
+    pending = service.pending_sources(10)
+    analysis = FakeAnalyzer().analyze("", "", now[0])
+
+    assert service.save_registration(prepared, {prepared[0].canonical_url: analysis}) == []
+    assert notice_repository.source_notices(WORKSPACE_ID, ALLOWED_CHANNEL, MESSAGE_TS) == before
+    assert service.pending_sources(10) == pending
+
+
+def test_registration_validates_all_manual_links_before_reserving_source(notice_repository):
+    service = NoticeService({ALLOWED_CHANNEL}, repository=notice_repository)
+    prepared = service.prepare_registration(
+        channel_message(text="https://forms.example.test/one https://forms.example.test/two"),
+        workspace_id=WORKSPACE_ID,
+        source_permalink=PERMALINK,
+    )
+    analysis = FakeAnalyzer().analyze("", "", datetime(2026, 9, 16, tzinfo=SEOUL))
+    analyses = {
+        prepared[0].canonical_url: analysis,
+        prepared[1].canonical_url: replace(analysis, title="잘못된\x00제목"),
+    }
+
+    with pytest.raises(ValueError, match="저장 규격"):
+        service.save_registration(prepared, analyses)
+
+    assert notice_repository.source_notices(WORKSPACE_ID, ALLOWED_CHANNEL, MESSAGE_TS) == []
+    assert service.pending_sources(10) == []
 
 
 def test_manual_analysis_override_processes_notice_without_calling_ai() -> None:
@@ -1164,6 +1260,50 @@ def test_automatic_retry_schedule_survives_service_restart_and_stops_at_three(no
     now[0] += timedelta(days=1)
     service.run_retries(WORKSPACE_ID)
     assert len(analyzer.calls) == 4
+
+
+def test_bot_retries_manual_channel_without_collecting_its_events(notice_repository):
+    manual_channel = "C0000000002"
+    now = [datetime(2026, 9, 14, 10, tzinfo=timezone.utc)]
+    analyzer = FakeAnalyzer(AiClientError("timeout", auto_retryable=True))
+    manual_service = NoticeService(
+        {manual_channel},
+        repository=notice_repository,
+        analyzer=analyzer,
+        clock=lambda: now[0],
+    )
+    original = record(manual_service, channel_message(channel=manual_channel))[0]
+    changed = MagicMock()
+    results = []
+    bot = NoticeService(
+        {ALLOWED_CHANNEL},
+        retry_channel_ids={manual_channel},
+        repository=notice_repository,
+        analyzer=analyzer,
+        clock=lambda: now[0],
+        on_change=changed,
+        on_result=results.append,
+    )
+    # 수동 채널은 재시도 범위에만 추가하고 Slack 이벤트 수집은 계속 제외한다.
+    assert bot.parse_event(channel_message(channel=manual_channel), None) is None
+    assert record(bot, channel_message(channel=manual_channel, ts="1789344001.000100")) == []
+    bot.run_retries(WORKSPACE_ID)
+    assert len(analyzer.calls) == 1
+    analyzer.error = None
+    now[0] += timedelta(minutes=5)
+    bot.run_retries("TOTHER")
+    assert len(analyzer.calls) == 1
+    bot.run_retries(WORKSPACE_ID)
+    bot.run_retries(WORKSPACE_ID)
+    stored = notice_repository.get(WORKSPACE_ID, original.canonical_url, manual_channel, MESSAGE_TS)
+    assert stored.processing_status == "processed"
+    assert stored.retry_count == 1 and stored.next_retry_at is None
+    assert len(analyzer.calls) == 2
+    changed.assert_called_once_with()
+    assert len(results) == 1
+    assert results[0].channel_id == manual_channel
+    assert results[0].canonical_url == original.canonical_url
+    assert results[0].processing_status == "processed"
 
 
 @pytest.mark.parametrize("outcome", ["success", "invalid", "deleted"])

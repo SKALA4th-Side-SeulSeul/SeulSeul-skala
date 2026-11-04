@@ -3,12 +3,236 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import pytest
+
+from seulseul.ai.client import AiClientError
+from seulseul.ai.model import NoticeAnalysis
 from seulseul.notices.manual import build_manual_event
 from seulseul.notices.repository import InMemoryNoticeRepository
 from seulseul.notices.service import NoticeService
 
 SEOUL = ZoneInfo("Asia/Seoul")
 SOURCE_URL = "https://workspace.slack.com/archives/C123ABC4567/p1789559318987269"
+
+
+class RegistrationAnalyzer:
+    def __init__(self, fails=False):
+        self.fails = fails
+        self.calls = 0
+
+    def analyze(self, text, url, posted_at):
+        self.calls += 1
+        if self.fails:
+            raise AiClientError("일시 분석 장애", retryable=False, auto_retryable=True)
+        return NoticeAnalysis(
+            "AI 설문 제출",
+            "AI가 확인한 제출 내용",
+            datetime(2026, 9, 30, 18, tzinfo=SEOUL),
+            "9월 30일 오후 6시",
+        )
+
+
+@pytest.mark.parametrize("fails", [False, True])
+@pytest.mark.parametrize("confirmation", ["y", "", "n", "q"])
+def test_console_ai_registration_requires_confirmation_before_any_write(
+    fails, confirmation, capsys
+):
+    from seulseul.notices.manual_console import run_interactive
+
+    repository = InMemoryNoticeRepository(20)
+    notifications = []
+    wakes = []
+    analyzer = RegistrationAnalyzer(fails)
+    service = NoticeService(
+        {"C123ABC4567"},
+        repository=repository,
+        analyzer=analyzer,
+        on_result=notifications.append,
+        on_change=lambda: wakes.append(True),
+    )
+    answers = iter(
+        [
+            "1",
+            SOURCE_URL,
+            "9월 30일까지 제출 https://forms.gle/one",
+            ".done",
+            "y",
+            *(["수동 제목", "수동 요약", "2026-09-30 18:00", "9월 30일 18시"] if fails else []),
+            confirmation,
+        ]
+    )
+    prompts = []
+
+    def read(prompt):
+        assert repository.recent(10) == []
+        assert service.pending_sources(10) == []
+        assert notifications == [] and wakes == []
+        prompts.append(prompt)
+        return next(answers)
+
+    result = run_interactive(
+        service,
+        allowed_channels={"C123ABC4567"},
+        workspace_id="T123ABC4567",
+        ai_factory=lambda: service,
+        read=read,
+    )
+
+    assert result == 0
+    assert any("[y/N]" in prompt for prompt in prompts)
+    assert analyzer.calls == 1
+    if confirmation == "y":
+        saved = service.recent_notices(10)
+        assert len(saved) == 1
+        assert saved[0].analysis.title == ("수동 제목" if fails else "AI 설문 제출")
+        assert len(wakes) == 1
+        assert saved[0].processing_status == "processed"
+        assert saved[0].next_retry_at is None
+        if fails:
+            # 수동으로 해결한 미리보기 실패를 재처리 대상이라는 DM으로 보내지 않는다.
+            assert notifications == []
+        else:
+            assert len(notifications) == 1
+            assert notifications[0].processing_status == "processed"
+    else:
+        assert repository.recent(10) == []
+        assert notifications == [] and wakes == []
+    output = capsys.readouterr().out
+    assert "등록 미리보기" in output
+    assert ("수동 제목" if fails else "AI 설문 제출") in output
+    assert "2026-09-30 18:00" in output
+
+
+@pytest.mark.parametrize("race", ["edited", "auto_retry", "in_flight"])
+def test_console_failed_preview_cannot_overwrite_a_source_saved_during_input(race):
+    from seulseul.notices.manual_console import run_interactive
+
+    repository = InMemoryNoticeRepository(20)
+    original_text = "9월 30일까지 제출 https://forms.gle/one"
+    event = build_manual_event("C123ABC4567", "1789559318.987269", original_text, kind="created")
+    service = NoticeService(
+        {"C123ABC4567"},
+        repository=repository,
+        analyzer=RegistrationAnalyzer(True),
+        clock=lambda: datetime(2026, 9, 16, 10, tzinfo=SEOUL),
+    )
+    bot = NoticeService(
+        {"C123ABC4567"},
+        repository=repository,
+        analyzer=RegistrationAnalyzer(),
+        clock=lambda: datetime(2026, 9, 16, 11, tzinfo=SEOUL),
+    )
+    answers = iter(
+        [
+            "1",
+            SOURCE_URL,
+            original_text,
+            ".done",
+            "y",
+            "입력 중 작성한 제목",
+            "옛 요약",
+            "2026-09-30 18:00",
+            "9월 30일",
+            "y",
+        ]
+    )
+    before = []
+    pending_before = []
+
+    def read(prompt):
+        if "[y/N]" in prompt:
+            if race == "in_flight":
+                repository.begin_event("T123ABC4567", bot.parse_event(event, None))
+            else:
+                service.record_channel_message(
+                    event, workspace_id="T123ABC4567", source_permalink=SOURCE_URL
+                )
+                if race == "edited":
+                    bot.record_channel_message(
+                        build_manual_event(
+                            "C123ABC4567",
+                            "1789559318.987269",
+                            "새 본문 https://forms.gle/one https://forms.gle/two",
+                            kind="changed",
+                        ),
+                        workspace_id="T123ABC4567",
+                        source_permalink=SOURCE_URL,
+                    )
+                else:
+                    bot.run_retries("T123ABC4567")
+            before.extend(
+                repository.source_notices("T123ABC4567", "C123ABC4567", "1789559318.987269")
+            )
+            pending_before.extend(service.pending_sources(10))
+        return next(answers)
+
+    result = run_interactive(
+        service,
+        allowed_channels={"C123ABC4567"},
+        workspace_id="T123ABC4567",
+        ai_factory=lambda: service,
+        read=read,
+    )
+
+    assert result == 1
+    assert repository.source_notices("T123ABC4567", "C123ABC4567", "1789559318.987269") == before
+    assert service.pending_sources(10) == pending_before
+    if race != "in_flight":
+        assert all(notice.processing_status == "processed" for notice in before)
+
+
+def test_console_saves_all_manually_completed_ai_links_in_one_event():
+    from seulseul.notices.manual_console import run_interactive
+
+    class RecordingRepository(InMemoryNoticeRepository):
+        writes = 0
+
+        def apply_event(self, *args):
+            self.writes += 1
+            return super().apply_event(*args)
+
+    repository = RecordingRepository(20)
+    service = NoticeService(
+        {"C123ABC4567"}, repository=repository, analyzer=RegistrationAnalyzer(True)
+    )
+    answers = iter(
+        [
+            "1",
+            SOURCE_URL,
+            "https://forms.gle/one https://forms.gle/two",
+            ".done",
+            "y",
+            "첫 제목",
+            "첫 요약",
+            "2026-09-30 18:00",
+            "9월 30일",
+            "둘째 제목",
+            "둘째 요약",
+            "2026-10-01 18:00",
+            "10월 1일",
+            "y",
+        ]
+    )
+
+    def read(prompt):
+        assert repository.recent(10) == []
+        return next(answers)
+
+    assert (
+        run_interactive(
+            service,
+            allowed_channels={"C123ABC4567"},
+            workspace_id="T123ABC4567",
+            ai_factory=lambda: service,
+            read=read,
+        )
+        == 0
+    )
+    assert repository.writes == 1
+    assert {notice.analysis.title for notice in service.recent_notices(10)} == {
+        "첫 제목",
+        "둘째 제목",
+    }
 
 
 def test_console_manually_registers_notice_without_ai():

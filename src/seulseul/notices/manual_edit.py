@@ -9,6 +9,13 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from seulseul.config import ConfigError, load_database_settings, load_slack_settings
 from seulseul.database import create_database_engine, create_session_factory
+from seulseul.notices.console_input import (
+    InputCancelled,
+    display_value,
+    notice_limit,
+    read_field,
+    read_value,
+)
 from seulseul.notices.manual import (
     MAX_MANUAL_TEXT_CHARS,
     SEOUL,
@@ -17,37 +24,8 @@ from seulseul.notices.manual import (
     parse_slack_permalink,
 )
 from seulseul.notices.repository import SqlAlchemyNoticeRepository
-from seulseul.notices.service import NoticeRetryError, NoticeService, extract_notice_urls
-
-
-class EditCancelled(Exception):
-    """DB 저장을 시작하기 전에 사용자가 입력을 취소했다."""
-
-
-def _display(value: str) -> str:
-    # DB 원문·입력값의 터미널 제어 문자가 안내나 확인 화면을 덮어쓰지 않게 한다.
-    return "".join(char if char.isprintable() else f"\\u{ord(char):04x}" for char in value)
-
-
-def _read(read: Callable[[str], str], prompt: str) -> str:
-    try:
-        value = read(prompt).strip()
-    except (EOFError, KeyboardInterrupt):
-        raise EditCancelled from None
-    if value.lower() == "q":
-        raise EditCancelled
-    return value
-
-
-def _field(read: Callable[[str], str], label: str, default: str, *, maximum: int = 12_000) -> str:
-    while True:
-        value = _read(read, f"{label} [{_display(default) or '필수 입력'}]: ") or default
-        if not value or len(value) > maximum or "\x00" in value:
-            print(
-                f"비어 있지 않은 {maximum}자 이하의 값을 입력하세요. NUL 문자는 허용하지 않습니다."
-            )
-            continue
-        return value
+from seulseul.notices.service import NoticeRetryError, NoticeService
+from seulseul.notices.urls import extract_notice_urls
 
 
 def run_interactive(
@@ -60,7 +38,7 @@ def run_interactive(
     """확인 전에는 읽기만 수행하며 EOF·Ctrl+C·q는 저장 없이 종료한다."""
     try:
         return _edit(service, limit, workspace_id, read)
-    except EditCancelled:
+    except InputCancelled:
         print("\n취소했습니다. 저장하지 않았습니다.")
         return 0
     except KeyboardInterrupt:
@@ -76,14 +54,14 @@ def _edit(service, limit, workspace_id, read) -> int:
     print("공지 수동 수정 · 번호 선택 → 값 입력 → 확인 (q: 취소)")
     for index, notice in enumerate(notices, 1):
         title = notice.analysis.title if notice.analysis else "분석 결과 없음"
-        print(f"{index}. {_display(title[:80])} [{notice.processing_status}]")
-        print(f"   {_display(notice.workspace_id)} / {_display(notice.channel_id)}")
-        print(f"   제출 링크: {_display(notice.original_url)}")
-        print(f"   {_display(notice.source_permalink) or '원문 링크 없음'}")
+        print(f"{index}. {display_value(title[:80])} [{notice.processing_status}]")
+        print(f"   {display_value(notice.workspace_id)} / {display_value(notice.channel_id)}")
+        print(f"   제출 링크: {display_value(notice.original_url)}")
+        print(f"   {display_value(notice.source_permalink) or '원문 링크 없음'}")
     if len(notices) == limit:
         print("최근 조회 한도입니다. 더 보려면 ./admin.sh notice --limit 100을 사용하세요.")
     while True:
-        selected = _read(read, "수정할 공지 번호: ")
+        selected = read_value(read, "수정할 공지 번호: ")
         if selected.isascii() and selected.isdigit() and 1 <= int(selected) <= len(notices):
             original = notices[int(selected) - 1]
             break
@@ -97,11 +75,18 @@ def _edit(service, limit, workspace_id, read) -> int:
         print("원문이 저장 규격을 벗어났습니다. 원문을 확인해 주세요. 저장하지 않았습니다.")
         return 1
     permalink = original.source_permalink
+    source_channel = original.channel_id
+    if permalink:
+        try:
+            # 수동 등록에서는 배정 채널과 실제 원문 채널이 다를 수 있다(D-042).
+            source_channel, _ = parse_slack_permalink(permalink)
+        except ValueError:
+            pass
     while True:
         if not permalink:
-            permalink = _read(read, "Slack 원문 메시지 링크: ")
+            permalink = read_value(read, "Slack 원문 메시지 링크: ")
         try:
-            if parse_slack_permalink(permalink) != (original.channel_id, original.message_ts):
+            if parse_slack_permalink(permalink) != (source_channel, original.message_ts):
                 raise ValueError("선택한 공지의 원문 메시지 링크가 아닙니다.")
             break
         except ValueError as error:
@@ -120,13 +105,13 @@ def _edit(service, limit, workspace_id, read) -> int:
         "deadline": previous.deadline_at.isoformat(sep=" ") if previous else "",
         "deadline_source_text": previous.deadline_source_text if previous else "",
     }
-    print(f"\n선택한 원문: {_display(permalink)}")
-    print(f"제출 링크: {_display(original.original_url)}")
+    print(f"\n선택한 원문: {display_value(permalink)}")
+    print(f"제출 링크: {display_value(original.original_url)}")
     print("원문·링크·완료 기록은 보존합니다. Enter는 기존 값 유지, 시간은 한국 시간입니다.")
-    title = _field(read, "제목", old["title"], maximum=255)
-    summary = _field(read, "요약", old["summary"])
+    title = read_field(read, "제목", old["title"], maximum=255)
+    summary = read_field(read, "요약", old["summary"])
     while True:
-        deadline = _field(read, "마감일 (YYYY-MM-DD HH:MM)", old["deadline"], maximum=64)
+        deadline = read_field(read, "마감일 (YYYY-MM-DD HH:MM)", old["deadline"], maximum=64)
         try:
             analysis = parse_manual_analysis(
                 title=title,
@@ -138,7 +123,7 @@ def _edit(service, limit, workspace_id, read) -> int:
         except ValueError as error:
             print(error)
     same_deadline = previous and analysis.deadline_at == previous.deadline_at
-    source = _field(
+    source = read_field(
         read,
         "마감 근거",
         old["deadline_source_text"] if same_deadline else deadline,
@@ -158,9 +143,9 @@ def _edit(service, limit, workspace_id, read) -> int:
         ("마감일", old["deadline"], analysis.deadline_at.isoformat(sep=" ")),
         ("마감 근거", old["deadline_source_text"], source),
     ):
-        print(f"{label}: {_display(before) or '(없음)'} → {_display(after)}")
+        print(f"{label}: {display_value(before) or '(없음)'} → {display_value(after)}")
     print("AI 호출 없이 저장합니다. 마감이 지난 항목은 학생 목록에 표시되지 않습니다.")
-    if _read(read, "이 내용으로 저장할까요? [y/N]: ").lower() != "y":
+    if read_value(read, "이 내용으로 저장할까요? [y/N]: ").lower() != "y":
         print("취소했습니다. 저장하지 않았습니다.")
         return 0
     changed = service.record_channel_message(
@@ -180,19 +165,11 @@ def _edit(service, limit, workspace_id, read) -> int:
     return 0
 
 
-def _limit(value: str) -> int:
-    try:
-        number = int(value)
-    except ValueError as error:
-        raise argparse.ArgumentTypeError("조회 개수는 1~100이어야 합니다.") from error
-    if not 1 <= number <= 100:
-        raise argparse.ArgumentTypeError("조회 개수는 1~100이어야 합니다.")
-    return number
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--limit", type=_limit, default=20, help="최근 공지 조회 개수 (1~100)")
+    parser.add_argument(
+        "--limit", type=notice_limit, default=20, help="최근 공지 조회 개수 (1~100)"
+    )
     parser.add_argument("--workspace-id", help="선택 사항: 특정 워크스페이스만 조회")
     args = parser.parse_args(argv)
     try:

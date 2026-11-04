@@ -21,6 +21,7 @@ from dataclasses import dataclass, replace
 from sqlalchemy.exc import SQLAlchemyError
 
 from seulseul.ai.client import OpenAICompatibleChatClient
+from seulseul.ai.model import NoticeAnalysis
 from seulseul.ai.service import NoticeAnalyzer
 from seulseul.checklists.model import ChecklistDeliveryError
 from seulseul.config import (
@@ -32,16 +33,25 @@ from seulseul.config import (
 )
 from seulseul.database import create_database_engine, create_session_factory
 from seulseul.logging_setup import configure_logging
+from seulseul.notices.console_input import (
+    InputCancelled,
+    display_value,
+    notice_limit,
+    read_field,
+    read_value,
+)
 from seulseul.notices.manual import (
     MAX_MANUAL_TEXT_CHARS,
+    SEOUL,
     build_manual_event,
     parse_manual_analysis,
     parse_slack_permalink,
 )
-from seulseul.notices.manual_edit import EditCancelled, _display, _field, _read
 from seulseul.notices.manual_edit import run_interactive as edit
+from seulseul.notices.model import Notice
 from seulseul.notices.repository import SqlAlchemyNoticeRepository
-from seulseul.notices.service import NoticeRetryError, NoticeService, extract_notice_urls
+from seulseul.notices.service import NoticeRetryError, NoticeService
+from seulseul.notices.urls import extract_notice_urls
 from seulseul.slack.client import SlackChecklistClient
 
 logger = logging.getLogger(__name__)
@@ -136,7 +146,7 @@ def run_interactive(
     progress = progress or Progress()
     progress.action, progress.stage = "메뉴", "작업 선택"
     try:
-        action = _read(read, "공지 관리 [1 등록 / 2 수정 / 3 삭제 / q 취소]: ")
+        action = read_value(read, "공지 관리 [1 등록 / 2 수정 / 3 삭제 / q 취소]: ")
         if action == "1":
             progress.action = "등록"
             result = _add(
@@ -159,7 +169,7 @@ def run_interactive(
         else:
             print("1, 2, 3 중 하나를 선택하세요.")
             return 1
-    except EditCancelled:
+    except InputCancelled:
         print("\n취소했습니다. 저장하지 않았습니다.")
         return 0
     except KeyboardInterrupt:
@@ -199,7 +209,7 @@ def _resolve_workspace(read: Callable[[str], str], resolver: Callable[[], str] |
             print(f"⚠ 워크스페이스를 자동으로 확인하지 못했습니다({error.code}). 직접 입력하세요.")
             logger.warning("워크스페이스 자동 확인 실패: code=%s", error.code)
         else:
-            print(f"• 워크스페이스 {_display(workspace_id)} (봇 토큰 기준 자동 확인)")
+            print(f"• 워크스페이스 {display_value(workspace_id)} (봇 토큰 기준 자동 확인)")
             return workspace_id
     return _required(read, "워크스페이스 ID (T로 시작)")
 
@@ -221,9 +231,9 @@ def _choose_target_channel(
     print("⚠ 봇이 없거나 설정에 없는 채널의 원문입니다. 원문 링크는 그대로 저장합니다.")
     print("  학생 배정 기준이 될 채널을 고르세요. 그 채널의 대상 학생에게 공지가 보입니다.")
     for index, channel in enumerate(channels, 1):
-        print(f"  {index}) {_target_label(channel, channel_targets)} · {_display(channel)}")
+        print(f"  {index}) {_target_label(channel, channel_targets)} · {display_value(channel)}")
     while True:
-        value = _read(read, f"배정 기준 채널 번호 (1~{len(channels)}, q 취소): ")
+        value = read_value(read, f"배정 기준 채널 번호 (1~{len(channels)}, q 취소): ")
         if value.isascii() and value.isdigit() and 1 <= int(value) <= len(channels):
             channel = channels[int(value) - 1]
             break
@@ -269,7 +279,9 @@ def _add(
     _print_received(text, links)
 
     progress.stage = "AI 분석"
-    use_ai = _read(read, "AI 분석을 시도할까요? [Y/n]: ").lower() not in {"n", "no"}
+    use_ai = read_value(read, "AI 분석을 시도할까요? [Y/n]: ").lower() not in {"n", "no"}
+    registration_service = service
+    ai_service = None
     if use_ai and ai_factory is not None:
         try:
             ai_service = ai_factory()
@@ -277,102 +289,63 @@ def _add(
             print(f"AI 설정을 사용할 수 없어 수동 입력으로 전환합니다: {error}")
             ai_service = None
         if ai_service is not None:
-            changed = ai_service.record_channel_message(
-                build_manual_event(channel_id, message_ts, text, kind="created"),
-                workspace_id=workspace_id,
-                source_permalink=source_url,
-            )
-            if not changed:
-                raise NoticeRetryError("공지 원문이 이미 처리되었거나 등록 결과가 없습니다.")
-            failed = [notice for notice in changed if notice.processing_status != "processed"]
-            if not failed:
-                print(
-                    "공지 등록과 AI 분석이 완료되었습니다. 실행 중인 봇이 체크리스트를 갱신합니다."
-                )
-                _log_done(progress, target=target, links=len(changed), analysis="AI")
-                return 0
-            print(f"AI 분석에 실패한 링크 {len(failed)}개를 수동으로 입력합니다.")
-            logger.warning(
-                "수동 공지 AI 분석 실패: links=%d reason=%s",
-                len(failed),
-                _safe_reason(failed[0].last_error or "원인 기록 없음"),
-            )
-            progress.stage = "AI 실패 링크 수동 입력·저장"
-            result = _manual_update_failed(
-                ai_service, channel_id, message_ts, text, source_url, failed, read
-            )
-            if result == 0:
-                _log_done(progress, target=target, links=len(changed), analysis="AI+수동")
-            return result
-
-    progress.stage = "수동 분석 입력·저장"
-    result = _manual_add(
-        service, channel_id, message_ts, text, source_url, links, read, workspace_id
+            registration_service = ai_service
+    prepared = registration_service.prepare_registration(
+        build_manual_event(channel_id, message_ts, text, kind="created"),
+        workspace_id=workspace_id,
+        source_permalink=source_url,
     )
-    if result == 0:
-        _log_done(progress, target=target, links=len(links), analysis="수동")
-    return result
-
-
-def _manual_update_failed(
-    service: NoticeService,
-    channel_id: str,
-    message_ts: str,
-    text: str,
-    source_url: str,
-    failed,
-    read: Callable[[str], str],
-) -> int:
-    analyses = [(notice, _analysis_input(read, notice.original_url)) for notice in failed]
-    if _read(read, "입력한 수동 분석값을 저장할까요? [y/N]: ").lower() != "y":
-        print("수동 보완을 취소했습니다. AI 분석 실패 기록은 유지됩니다.")
-        return 0
-    for notice, analysis in analyses:
-        changed = service.record_channel_message(
-            build_manual_event(channel_id, message_ts, text, kind="changed"),
-            workspace_id=notice.workspace_id,
-            source_permalink=source_url,
-            manual_analysis=analysis,
-            manual_canonical_url=notice.canonical_url,
+    if not prepared:
+        raise NoticeRetryError("등록할 원문·제출 링크의 저장 규격을 확인해 주세요.")
+    failed = [notice for notice in prepared if notice.processing_status != "processed"]
+    if ai_service is not None and failed:
+        print(f"AI 분석에 실패한 링크 {len(failed)}개를 수동으로 입력합니다.")
+        logger.warning(
+            "수동 공지 AI 분석 실패: links=%d reason=%s",
+            len(failed),
+            _safe_reason(failed[0].last_error or "원인 기록 없음"),
         )
-        if not changed:
-            print("원문 상태가 바뀌어 수동 분석을 저장하지 못했습니다.")
-            return 1
-    print("공지 등록과 수동 분석이 완료되었습니다. 실행 중인 봇이 체크리스트를 갱신합니다.")
-    return 0
-
-
-def _manual_add(
-    service: NoticeService,
-    channel_id: str,
-    message_ts: str,
-    text: str,
-    source_url: str,
-    links: tuple[tuple[str, str], ...],
-    read: Callable[[str], str],
-    workspace_id: str,
-) -> int:
-    analyses = []
-    for index, (original_url, _) in enumerate(links, 1):
-        print(f"\n링크 {index}/{len(links)} 수동 내용: {_display(original_url)}")
-        analyses.append(_analysis_input(read, original_url))
-    if _read(read, "입력한 공지를 저장할까요? [y/N]: ").lower() != "y":
+    progress.stage = "수동 분석 입력" if failed else "등록 내용 확인"
+    manual_analyses = {}
+    for index, notice in enumerate(failed, 1):
+        print(f"\n링크 {index}/{len(failed)} 수동 내용: {display_value(notice.original_url)}")
+        manual_analyses[notice.canonical_url] = _analysis_input(read, notice.original_url)
+    progress.stage = "등록 내용 확인"
+    _print_registration_preview(prepared, manual_analyses, target)
+    if read_value(read, "입력한 공지를 저장할까요? [y/N]: ").lower() != "y":
         print("취소했습니다. 저장하지 않았습니다.")
         return 0
-    for index, ((_, canonical_url), analysis) in enumerate(zip(links, analyses, strict=True)):
-        kind = "created" if index == 0 else "changed"
-        changed = service.record_channel_message(
-            build_manual_event(channel_id, message_ts, text, kind=kind),
-            workspace_id=workspace_id,
-            source_permalink=source_url,
-            manual_analysis=analysis,
-            manual_canonical_url=canonical_url if len(links) > 1 else None,
+    progress.stage = "공지 저장"
+    changed = registration_service.save_registration(prepared, manual_analyses)
+    if not changed:
+        print(
+            "원문이 이미 등록·변경되었거나 처리 중입니다. 저장하지 않았습니다. 목록을 확인하세요."
         )
-        if not changed:
-            print("원문 상태가 바뀌어 공지를 저장하지 못했습니다.")
-            return 1
-    print("공지 등록과 수동 분석이 완료되었습니다. 실행 중인 봇이 체크리스트를 갱신합니다.")
+        return 1
+    print("공지 등록이 완료되었습니다. 실행 중인 봇이 체크리스트를 갱신합니다.")
+    _log_done(
+        progress,
+        target=target,
+        links=len(changed),
+        analysis="AI+수동" if ai_service is not None and failed else "AI" if ai_service else "수동",
+    )
     return 0
+
+
+def _print_registration_preview(
+    prepared: list[Notice], manual_analyses: Mapping[str, NoticeAnalysis], target: str
+) -> None:
+    print(f"\n등록 미리보기 · 배정 대상: {target}")
+    print(f"원문: {display_value(prepared[0].source_permalink)}")
+    for index, notice in enumerate(prepared, 1):
+        analysis = manual_analyses.get(notice.canonical_url) or notice.analysis
+        assert analysis is not None
+        mode = "수동 입력" if notice.canonical_url in manual_analyses else "AI 분석"
+        print(f"{index}. {display_value(analysis.title)} ({mode})")
+        print(f"   제출 링크: {display_value(notice.original_url)}")
+        print(f"   요약: {display_value(analysis.summary)}")
+        print(f"   마감: {analysis.deadline_at.astimezone(SEOUL):%Y-%m-%d %H:%M} (한국 시간)")
+        print(f"   마감 근거: {display_value(analysis.deadline_source_text)}")
 
 
 def _delete(
@@ -388,15 +361,18 @@ def _delete(
     print("삭제할 공지를 선택하세요. 같은 원문에 여러 링크가 있으면 모두 삭제됩니다.")
     for index, notice in enumerate(notices, 1):
         title = notice.analysis.title if notice.analysis else "분석 결과 없음"
-        print(f"{index}. {_display(title[:80])} [{notice.processing_status}]")
-        print(f"   제출 링크: {_display(notice.original_url)}")
-        print(f"   원문: {_display(notice.source_permalink) or '링크 없음'}")
-    selected = _read(read, f"삭제할 공지 번호 (1~{len(notices)}): ")
+        print(f"{index}. {display_value(title[:80])} [{notice.processing_status}]")
+        print(f"   제출 링크: {display_value(notice.original_url)}")
+        print(f"   원문: {display_value(notice.source_permalink) or '링크 없음'}")
+    selected = read_value(read, f"삭제할 공지 번호 (1~{len(notices)}): ")
     if not selected.isascii() or not selected.isdigit() or not 1 <= int(selected) <= len(notices):
         print("올바른 공지 번호가 아닙니다.")
         return 1
     notice = notices[int(selected) - 1]
-    if _read(read, "선택한 Slack 원문과 그 안의 링크를 모두 삭제할까요? [y/N]: ").lower() != "y":
+    if (
+        read_value(read, "선택한 Slack 원문과 그 안의 링크를 모두 삭제할까요? [y/N]: ").lower()
+        != "y"
+    ):
         print("취소했습니다. 저장하지 않았습니다.")
         return 0
     changed = service.record_channel_message(
@@ -413,10 +389,10 @@ def _delete(
 
 
 def _analysis_input(read: Callable[[str], str], link: str):
-    title = _field(read, f"제목 ({_display(link)})", "", maximum=255)
-    summary = _field(read, "요약", "")
+    title = read_field(read, f"제목 ({display_value(link)})", "", maximum=255)
+    summary = read_field(read, "요약", "")
     while True:
-        deadline = _field(read, "마감일 (YYYY-MM-DD HH:MM)", "", maximum=64)
+        deadline = read_field(read, "마감일 (YYYY-MM-DD HH:MM)", "", maximum=64)
         try:
             analysis = parse_manual_analysis(
                 title=title,
@@ -427,7 +403,7 @@ def _analysis_input(read: Callable[[str], str], link: str):
         except ValueError as error:
             print(error)
             continue
-        source = _field(read, "마감 근거", deadline)
+        source = read_field(read, "마감 근거", deadline)
         return replace(analysis, deadline_source_text=source)
 
 
@@ -468,7 +444,7 @@ def _multiline(read: Callable[[str], str]) -> str:
         try:
             line = read("")
         except (EOFError, KeyboardInterrupt):
-            raise EditCancelled from None
+            raise InputCancelled from None
         if line.strip().lower() == ".done":
             break
         lines.append(line.rstrip("\r"))
@@ -495,7 +471,7 @@ def _ask_missing_links(
     print("  제출 링크 주소를 한 줄에 하나씩 붙여 넣고, 다 넣었으면 빈 줄에서 Enter (q 취소)")
     added: list[str] = []
     while True:
-        value = _read(read, "제출 링크> ")
+        value = read_value(read, "제출 링크> ")
         if not value:
             if added:
                 break
@@ -514,13 +490,13 @@ def _print_received(text: str, links: tuple[tuple[str, str], ...]) -> None:
     """붙여 넣은 원문이 제대로 들어갔는지 운영자가 확인할 수 있게 요약한다."""
     first_line = next((line for line in text.splitlines() if line.strip()), "")
     print(f"✔ 원문 {len(text.splitlines())}줄 · {len(text)}자 · 제출 링크 {len(links)}개 받음")
-    print(f"  첫 줄: {_display(first_line[:60])}{'…' if len(first_line) > 60 else ''}")
+    print(f"  첫 줄: {display_value(first_line[:60])}{'…' if len(first_line) > 60 else ''}")
     for original_url, _ in links:
-        print(f"  링크: {_display(original_url)}")
+        print(f"  링크: {display_value(original_url)}")
 
 
 def _required(read: Callable[[str], str], label: str) -> str:
-    return _field(read, label, "")
+    return read_field(read, label, "")
 
 
 def _build_ai_factory(repository, resources: ExitStack, allowed_channels, bot_token):
@@ -545,16 +521,6 @@ def _build_ai_factory(repository, resources: ExitStack, allowed_channels, bot_to
         )
 
     return factory
-
-
-def _limit(value: str) -> int:
-    try:
-        number = int(value)
-    except ValueError as error:
-        raise argparse.ArgumentTypeError("조회 개수는 1~100이어야 합니다.") from error
-    if not 1 <= number <= 100:
-        raise argparse.ArgumentTypeError("조회 개수는 1~100이어야 합니다.")
-    return number
 
 
 def _safe_reason(error: BaseException | str) -> str:
@@ -614,7 +580,9 @@ def _load_targets(settings) -> Mapping[str, int | None] | None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--limit", type=_limit, default=20, help="최근 공지 조회 개수 (1~100)")
+    parser.add_argument(
+        "--limit", type=notice_limit, default=20, help="최근 공지 조회 개수 (1~100)"
+    )
     parser.add_argument(
         "--workspace-id", help="선택 사항: 워크스페이스 지정 (없으면 봇 토큰 기준 자동 확인)"
     )
