@@ -7,7 +7,8 @@
 import math
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -93,6 +94,24 @@ class DatabaseSettings:
     url: str
 
 
+@contextmanager
+def without_slack_oauth_environment() -> Iterator[None]:
+    """단일 봇 시작 시 Bolt의 OAuth 자동 감지만 막고 원래 환경을 복원한다.
+
+    Bolt는 빈 OAuth 변수도 설정으로 인식해 정적 Bot Token을 무시한다.
+    OAuth HTTP 서버는 별도 프로세스이며 이 컨텍스트를 사용하지 않는다.
+    """
+    saved = {key: os.environ.pop(key, None) for key in ("SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET")}
+    try:
+        yield
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
 def load_notice_targets(
     notice_channels: tuple[str, ...],
     environ: Mapping[str, str] | None = None,
@@ -152,7 +171,7 @@ def load_slack_settings(environ: Mapping[str, str] | None = None) -> SlackSettin
     if invalid_channels:
         raise ConfigError(
             "SLACK_NOTICE_CHANNELS에는 채널 이름이 아니라 C 또는 G로 시작하는 "
-            f"Slack 채널 ID를 입력하세요. 잘못된 값: {', '.join(invalid_channels)}"
+            "Slack 채널 ID를 입력하세요."
         )
 
     manual_notice_channels = tuple(
@@ -167,8 +186,7 @@ def load_slack_settings(environ: Mapping[str, str] | None = None) -> SlackSettin
     ]
     if invalid_manual_channels:
         raise ConfigError(
-            "SLACK_MANUAL_NOTICE_CHANNELS에는 C 또는 G로 시작하는 Slack 채널 ID만 "
-            f"허용합니다. 잘못된 값: {', '.join(invalid_manual_channels)}"
+            "SLACK_MANUAL_NOTICE_CHANNELS에는 C 또는 G로 시작하는 Slack 채널 ID만 허용합니다."
         )
     if set(notice_channels) & set(manual_notice_channels):
         raise ConfigError("SLACK_MANUAL_NOTICE_CHANNELS는 자동 공지 채널과 중복될 수 없습니다.")
@@ -248,8 +266,7 @@ def load_ai_settings(environ: Mapping[str, str] | None = None) -> AiSettings | N
         return None
     if provider not in AI_PROVIDERS:
         raise ConfigError(
-            f"AI_PROVIDER는 {', '.join(AI_PROVIDERS)} 중 하나이거나 비워 둬야 합니다. "
-            f"현재 값: {provider}"
+            f"AI_PROVIDER는 {', '.join(AI_PROVIDERS)} 중 하나이거나 비워 둬야 합니다."
         )
 
     timeout_seconds = _read_timeout_seconds(environ)
@@ -317,7 +334,7 @@ def _read_timeout_seconds(environ: Mapping[str, str]) -> float:
     except ValueError:
         timeout_seconds = math.nan
     if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
-        raise ConfigError(f"AI_TIMEOUT_SECONDS는 0보다 큰 숫자여야 합니다. 현재 값: {raw_value}")
+        raise ConfigError("AI_TIMEOUT_SECONDS는 0보다 큰 숫자여야 합니다.")
     return timeout_seconds
 
 
@@ -328,5 +345,5 @@ def _read_port(environ: Mapping[str, str]) -> int:
     except ValueError:
         port = 0
     if not 1 <= port <= 65535:
-        raise ConfigError(f"SLACK_OAUTH_PORT는 1~65535 정수여야 합니다. 현재 값: {raw_port}")
+        raise ConfigError("SLACK_OAUTH_PORT는 1~65535 정수여야 합니다.")
     return port

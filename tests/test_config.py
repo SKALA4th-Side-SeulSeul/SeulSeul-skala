@@ -82,7 +82,7 @@ def test_load_slack_settings_rejects_empty_notice_channels() -> None:
 def test_load_slack_settings_rejects_channel_names() -> None:
     environ = {**VALID_ENVIRON, "SLACK_NOTICE_CHANNELS": "#전체공지,C0000000001"}
 
-    with pytest.raises(ConfigError, match="Slack 채널 ID.*#전체공지"):
+    with pytest.raises(ConfigError, match="Slack 채널 ID"):
         load_slack_settings(environ)
 
 
@@ -163,8 +163,22 @@ def test_load_ai_settings_returns_none_when_ai_disabled(provider: str) -> None:
 
 
 def test_load_ai_settings_rejects_unknown_provider() -> None:
-    with pytest.raises(ConfigError, match="nvidia, ollama 중 하나.*현재 값: openai"):
+    with pytest.raises(ConfigError, match="nvidia, ollama 중 하나"):
         load_ai_settings({"AI_PROVIDER": "openai"})
+
+
+@pytest.mark.parametrize(
+    "key", ["AI_PROVIDER", "SLACK_NOTICE_CHANNELS", "SLACK_MANUAL_NOTICE_CHANNELS"]
+)
+@pytest.mark.parametrize("secret", ["nvapi-accidentally-pasted-secret", "private-debug-value"])
+def test_invalid_setting_errors_do_not_echo_input(key: str, secret: str) -> None:
+    loader = load_ai_settings if key == "AI_PROVIDER" else load_slack_settings
+
+    with pytest.raises(ConfigError) as error:
+        loader({**VALID_ENVIRON, key: secret})
+
+    assert key in str(error.value)
+    assert secret not in str(error.value)
 
 
 def test_load_ai_settings_reads_nvidia_with_default_base_url() -> None:
@@ -235,8 +249,29 @@ def test_load_ai_settings_rejects_invalid_timeout(raw_timeout: str) -> None:
         "AI_TIMEOUT_SECONDS": raw_timeout,
     }
 
-    with pytest.raises(ConfigError, match=f"현재 값: {raw_timeout}"):
+    with pytest.raises(ConfigError, match="AI_TIMEOUT_SECONDS는 0보다 큰 숫자"):
         load_ai_settings(environ)
+
+
+@pytest.mark.parametrize("key", ["AI_TIMEOUT_SECONDS", "SLACK_OAUTH_PORT"])
+def test_numeric_setting_errors_do_not_echo_accidentally_pasted_secrets(key: str) -> None:
+    secret = "nvapi-accidentally-pasted-secret"
+    environ = {
+        "AI_PROVIDER": "ollama",
+        "OLLAMA_MODEL": "qwen3:1.7b",
+        "SLACK_CLIENT_ID": "client-id",
+        "SLACK_CLIENT_SECRET": "client-secret",
+        "SLACK_SIGNING_SECRET": "signing-secret",
+        "SLACK_REDIRECT_URI": "https://example.com/slack/oauth/callback",
+        key: secret,
+    }
+    loader = load_ai_settings if key == "AI_TIMEOUT_SECONDS" else load_oauth_settings
+
+    with pytest.raises(ConfigError) as error:
+        loader(environ)
+
+    assert key in str(error.value)
+    assert secret not in str(error.value)
 
 
 def test_notice_targets_are_explicit_and_match_every_allowed_channel() -> None:

@@ -6,6 +6,7 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
+.DS_Store
 
 # AI 도구의 개인 설정은 공유하지 않는다.
 CLAUDE.local.md
@@ -17,3 +18,6 @@ AGENTS.override.md
 backups/
 *.dump
 *.dump.partial
+
+# 로컬 OAuth 설치 토큰과 일회성 state는 공유하지 않는다.
+/data/oauth/
