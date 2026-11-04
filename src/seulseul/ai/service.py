@@ -19,6 +19,7 @@ from seulseul.ai.deadline import (
     time_expression_count,
 )
 from seulseul.ai.model import NoticeAnalysis
+from seulseul.notices.urls import canonicalize_url, extract_notice_urls
 
 MAX_NOTICE_INPUT_CHARS = 12_000
 MAX_ANALYSIS_ATTEMPTS = 3
@@ -36,14 +37,11 @@ DEADLINE_CONTEXT = re.compile(
     r"마감|기한|제출|신청|접수|등록|응답|참여|확인|완료|예약|deadline|due|submit|apply",
     re.IGNORECASE,
 )
-STRONG_DEADLINE_CONTEXT = re.compile(
-    r"마감|기한|제출|신청|접수|등록|응답|참여|확인|완료|예약|deadline|due|submit|apply",
-    re.IGNORECASE,
-)
 SCHEDULE_CONTEXT = re.compile(
     r"시간표|타임테이블|time\s*table|행사|진행|시작|종료|발표|부터",
     re.IGNORECASE,
 )
+SHARED_DEADLINE_CONTEXT = re.compile(r"(?<![가-힣])(?:공통|모든|전체|모두)(?=\s|[:：])")
 
 ANALYSIS_SYSTEM_PROMPT = """\
 너는 교육생용 Slack 공지를 구조화하는 분석기다.
@@ -114,6 +112,7 @@ class NoticeAnalyzer:
             )
         if posted_at.tzinfo is None:
             raise ValueError("posted_at에는 시간대 정보가 있어야 합니다.")
+        deadline_context = _link_deadline_context(notice_text, notice_url, posted_at)
 
         last_error: AiClientError | None = None
         for attempt in range(MAX_ANALYSIS_ATTEMPTS):
@@ -145,7 +144,7 @@ class NoticeAnalyzer:
             )
             try:
                 raw_output = self._client.complete(ANALYSIS_SYSTEM_PROMPT, user_prompt)
-                return parse_notice_analysis(raw_output, notice_text, posted_at)
+                return parse_notice_analysis(raw_output, deadline_context, posted_at)
             except AiClientError as error:
                 error.retry_count = attempt
                 last_error = error
@@ -154,6 +153,69 @@ class NoticeAnalyzer:
 
         assert last_error is not None
         raise last_error
+
+
+def _link_deadline_context(notice_text: str, notice_url: str, posted_at: datetime) -> str:
+    """대상 링크 문단과 공통 지시를 보존하고 다른 링크의 마감을 섞지 않는다."""
+    if len(extract_notice_urls(notice_text)) <= 1:
+        return notice_text
+
+    target_url = canonicalize_url(notice_url)
+    context: list[str] = []
+    target_found = False
+    target_candidates: set[datetime] = set()
+    unassigned_candidates: set[datetime] = set()
+    ambiguous = False
+    for paragraph in re.split(r"\n\s*\n", notice_text):
+        links = {canonical for _, canonical in extract_notice_urls(paragraph)}
+        if target_url in links:
+            target_found = True
+            candidates = _source_deadline_candidates(paragraph, posted_at)
+            target_candidates.update(candidates)
+            if len(links) > 1 and len(candidates) > 1:
+                ambiguous = True
+        paragraph_without_urls = re.sub(r"https?://[^\s<>|]+", "", paragraph)
+        lines = paragraph_without_urls.splitlines()
+        shared_lines = [
+            line
+            for line in lines
+            if SHARED_DEADLINE_CONTEXT.search(line)
+            and re.search(r"마감|기한|deadline|due", line, re.IGNORECASE)
+            and (find_date_expressions(line) or has_time_expression(line))
+        ]
+        if not links or target_url in links:
+            context.append(paragraph)
+            if not links and any(_is_strong_deadline_line(line) for line in lines):
+                unassigned_candidates.update(_source_deadline_candidates(paragraph, posted_at))
+        elif shared_lines:
+            context.append("\n".join(shared_lines))
+            # 공통 지시 옆의 개별 마감까지 가져오거나 별도 마감 시각을 누락하지 않는다.
+            if any(
+                line not in shared_lines
+                and not _looks_like_schedule_line(line)
+                and (find_date_expressions(line) or has_time_expression(line))
+                for line in lines
+            ):
+                ambiguous = True
+        elif not find_date_expressions(paragraph_without_urls) and any(
+            _is_strong_deadline_line(line) and has_time_expression(line) for line in lines
+        ):
+            # 다른 링크의 날짜 없는 시각을 대상 날짜에 결합하거나 무시해 추정하지 않는다.
+            ambiguous = True
+    selected_text = "\n\n".join(context)
+    candidates = _source_deadline_candidates(selected_text, posted_at)
+    if target_candidates and not unassigned_candidates.issubset(target_candidates):
+        # 전체 후보 계산의 강한 마감 라벨이 대상 문단의 약한 표현을 가려도 대조한다.
+        ambiguous = True
+    if len(candidates) > 1 and not candidates.issubset(target_candidates):
+        # 대상 문단의 변경 전·후는 유지하되 링크 없는 별도 문단의 다른 마감은 추정하지 않는다.
+        ambiguous = True
+    if not target_found or ambiguous:
+        raise AiClientError(
+            "대상 링크에 해당하는 마감 문맥을 공지 원문에서 하나로 구분할 수 없습니다.",
+            retryable=False,
+        )
+    return selected_text
 
 
 def parse_notice_analysis(raw_output: str, notice_text: str, posted_at: datetime) -> NoticeAnalysis:
@@ -324,7 +386,11 @@ def _source_deadline_candidates(notice_text: str, posted_at: datetime) -> set[da
 
     source_dates = find_date_expressions(source_without_urls)
     source_time_count = time_expression_count(source_without_urls)
-    if len(source_dates) == 1 and source_time_count <= 1:
+    if (
+        len(source_dates) == 1
+        and source_time_count <= 1
+        and not _is_submission_start_line(source_without_urls)
+    ):
         add_candidate(source_without_urls, strong=_is_strong_deadline_line(source_without_urls))
 
     for line in lines:
@@ -364,13 +430,13 @@ def _has_related_deadline_time(notice_text: str, evidence: str) -> bool:
     시각이 있다는 이유만으로 날짜 전용 마감을 거부하지 않고, 같은 문단의 마감 문맥
     또는 마감 시각 라인에서만 누락 시각을 검증한다.
     """
-    if _contains_time_expression(evidence):
+    if has_time_expression(evidence):
         return False
 
     source_without_urls = re.sub(r"https?://[^\s<>|]+", "", notice_text)
     if any(
         DEADLINE_CONTEXT.search(line)
-        and _contains_time_expression(line)
+        and has_time_expression(line)
         and not _looks_like_schedule_line(line)
         for line in source_without_urls.splitlines()
     ):
@@ -381,7 +447,7 @@ def _has_related_deadline_time(notice_text: str, evidence: str) -> bool:
         if evidence not in paragraph:
             continue
         lines = [line.strip() for line in paragraph.splitlines() if line.strip()]
-        timed_lines = [line for line in lines if _contains_time_expression(line)]
+        timed_lines = [line for line in lines if has_time_expression(line)]
         if not timed_lines:
             continue
         if any(DEADLINE_CONTEXT.search(line) for line in timed_lines):
@@ -391,11 +457,6 @@ def _has_related_deadline_time(notice_text: str, evidence: str) -> bool:
         ):
             return True
     return False
-
-
-def _contains_time_expression(text: str) -> bool:
-    """한국어 시각 또는 명시적인 정오·자정 표현이 있는지 확인한다."""
-    return has_time_expression(text)
 
 
 def _looks_like_schedule_line(line: str) -> bool:
@@ -413,7 +474,7 @@ def _looks_like_schedule_line(line: str) -> bool:
 def _is_strong_deadline_line(line: str) -> bool:
     """제출·마감 문맥을 행사 시작 시각과 구분한다."""
     return (
-        bool(STRONG_DEADLINE_CONTEXT.search(line))
+        bool(DEADLINE_CONTEXT.search(line))
         and not _is_submission_start_line(line)
         and not _looks_like_schedule_line(line)
     )

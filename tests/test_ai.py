@@ -11,6 +11,8 @@ import pytest
 from seulseul.ai.client import AiClientError, OpenAICompatibleChatClient
 from seulseul.ai.model import NoticeAnalysis
 from seulseul.ai.service import MAX_NOTICE_INPUT_CHARS, NoticeAnalyzer, parse_notice_analysis
+from seulseul.notices.repository import InMemoryNoticeRepository
+from seulseul.notices.service import NoticeService
 
 SECRET_API_KEY = "nvapi-test-secret-key"
 SEOUL = ZoneInfo("Asia/Seoul")
@@ -128,7 +130,7 @@ def test_ollama_complete_uses_native_api_to_disable_qwen_thinking() -> None:
 @pytest.mark.parametrize(("status", "retryable"), [(401, False), (429, True), (500, True)])
 def test_complete_classifies_retryable_statuses(status: int, retryable: bool) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(status, text="error", headers={"Retry-After": "3"})
+        return httpx.Response(status, text=SECRET_API_KEY, headers={"Retry-After": "3"})
 
     with pytest.raises(AiClientError) as error:
         create_client(handler).complete("시스템", "사용자")
@@ -137,6 +139,48 @@ def test_complete_classifies_retryable_statuses(status: int, retryable: bool) ->
     assert error.value.auto_retryable is retryable
     assert error.value.retry_after_seconds == 3
     assert SECRET_API_KEY not in str(error.value)
+
+
+@pytest.mark.parametrize("provider", ["nvidia", "ollama"])
+@pytest.mark.parametrize("status", [401, 500])
+def test_http_error_body_is_absent_from_notice_storage_and_logs(
+    provider: str, status: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    private_text = "synthetic-private-response"
+    client = create_client(
+        lambda request: httpx.Response(status, json={"error": f"{SECRET_API_KEY} {private_text}"}),
+        provider=provider,
+    )
+    repository = InMemoryNoticeRepository(10)
+    service = NoticeService(
+        {"CTEST"},
+        repository=repository,
+        analyzer=NoticeAnalyzer(client, sleeper=lambda seconds: None),
+    )
+    try:
+        service.record_channel_message(
+            {
+                "type": "message",
+                "channel": "CTEST",
+                "channel_type": "channel",
+                "ts": "1789344000.000100",
+                "text": "9월 20일까지 제출 https://forms.example.test/task",
+                "user": "UTEST",
+            },
+            workspace_id="TTEST",
+            source_permalink="https://workspace.slack.com/archives/CTEST/p1789344000000100",
+        )
+    finally:
+        client.close()
+
+    notice = repository.recent(1)[0]
+    assert notice.processing_status == "processing_failed"
+    assert f"상태 코드: {status}" in notice.last_error
+    assert "test-model" in notice.last_error
+    assert (notice.next_retry_at is not None) is (status == 500)
+    for output in (notice.last_error, caplog.text):
+        assert SECRET_API_KEY not in output
+        assert private_text not in output
 
 
 def test_complete_reports_timeout_as_retryable() -> None:
@@ -507,7 +551,19 @@ def test_submission_start_time_is_not_saved_as_a_deadline(source, deadline):
                 deadline_source_text=source,
             ),
             f"제출 시작은 {source}입니다.",
-            POSTED_AT,
+            COMMON_PHRASE_POSTED_AT,
+        )
+
+
+def test_application_opening_time_cannot_be_the_only_deadline_candidate():
+    with pytest.raises(AiClientError):
+        parse_notice_analysis(
+            analysis_json(
+                deadline_at="2026-10-01T09:00:00+09:00",
+                deadline_source_text="10월 1일 09:00",
+            ),
+            "신청 시작: 10월 1일 09:00\nhttps://forms.gle/one",
+            COMMON_PHRASE_POSTED_AT,
         )
 
 
@@ -646,6 +702,247 @@ def test_related_deadline_time_requires_time_in_evidence_across_paragraphs():
             notice_text,
             POSTED_AT,
         )
+
+
+@pytest.mark.parametrize("slack_links", [False, True])
+@pytest.mark.parametrize(
+    ("target", "deadline", "evidence"),
+    [
+        ("one", "2026-09-30T23:59:00+09:00", "9월 30일까지"),
+        ("two", "2026-10-01T18:00:00+09:00", "10월 1일 오후 6시까지"),
+    ],
+)
+def test_analyzer_validates_each_link_against_its_own_deadline(
+    target, deadline, evidence, slack_links
+):
+    first = "https://forms.gle/one"
+    second = "https://docs.google.com/document/d/two"
+    text = (
+        "설문 제출 마감: 9월 30일까지\n"
+        f"{f'<{first}|설문>' if slack_links else first}\n\n"
+        "리포트 제출 마감: 10월 1일 오후 6시까지\n"
+        f"{f'<{second}|리포트>' if slack_links else second}"
+    )
+    response = analysis_json(deadline_at=deadline, deadline_source_text=evidence)
+    client = SequenceChatClient([response] * 3)
+
+    result = NoticeAnalyzer(client, sleeper=lambda seconds: None).analyze(
+        text, first if target == "one" else second, POSTED_AT
+    )
+
+    assert result.deadline_at.isoformat() == deadline
+
+
+@pytest.mark.parametrize("other_intro", ["", "전체 제출 완료 후 발표합니다.\n"])
+def test_analyzer_rejects_deadline_belonging_to_another_link(other_intro):
+    text = (
+        "설문 제출 마감: 9월 30일까지\nhttps://forms.gle/one\n\n"
+        f"{other_intro}리포트 제출 마감: 10월 1일 오후 6시까지\nhttps://forms.gle/two"
+    )
+    response = analysis_json(
+        deadline_at="2026-10-01T18:00:00+09:00",
+        deadline_source_text="10월 1일 오후 6시까지",
+    )
+    client = SequenceChatClient([response] * 3)
+
+    with pytest.raises(AiClientError, match="원문"):
+        NoticeAnalyzer(client, sleeper=lambda seconds: None).analyze(
+            text, "https://forms.gle/one", POSTED_AT
+        )
+
+
+@pytest.mark.parametrize("separator", ["\n", "\n\n"])
+def test_analyzer_keeps_separate_deadline_time_for_single_link(separator):
+    text = f"설문 제출 마감: 9월 20일까지\nhttps://forms.gle/one{separator}마감 시간: 오후 6시"
+    client = SequenceChatClient([analysis_json()] * 3)
+
+    with pytest.raises(AiClientError, match="함께 인용"):
+        NoticeAnalyzer(client, sleeper=lambda seconds: None).analyze(
+            text, "https://forms.gle/one", POSTED_AT
+        )
+
+
+def test_analyzer_keeps_common_deadline_time_for_separate_links():
+    text = (
+        "설문 제출 마감: 9월 20일까지\nhttps://forms.gle/one\n\n"
+        "리포트 제출 마감: 10월 1일까지\nhttps://forms.gle/two\n\n"
+        "공통 마감 시간: 오후 6시"
+    )
+    client = SequenceChatClient([analysis_json()] * 3)
+
+    with pytest.raises(AiClientError, match="함께 인용"):
+        NoticeAnalyzer(client, sleeper=lambda seconds: None).analyze(
+            text, "https://forms.gle/one", POSTED_AT
+        )
+
+
+def test_analyzer_keeps_common_deadline_for_links_without_individual_deadlines():
+    text = "제출 마감: 9월 20일까지\n\nhttps://forms.gle/one\n\nhttps://forms.gle/two"
+    client = SequenceChatClient([analysis_json()] * 3)
+
+    result = NoticeAnalyzer(client, sleeper=lambda seconds: None).analyze(
+        text, "https://forms.gle/one", POSTED_AT
+    )
+
+    assert result.deadline_at.isoformat() == "2026-09-20T23:59:00+09:00"
+
+
+def test_analyzer_does_not_discard_time_only_instruction_with_a_reference_link():
+    text = (
+        "설문 제출 마감: 9월 20일까지\nhttps://forms.gle/one\n\n"
+        "공통 마감 시간: 오후 6시\n참고 문서: https://docs.google.com/document/d/rules"
+    )
+    client = SequenceChatClient([analysis_json()] * 3)
+
+    with pytest.raises(AiClientError, match="함께 인용"):
+        NoticeAnalyzer(client, sleeper=lambda seconds: None).analyze(
+            text, "https://forms.gle/one", POSTED_AT
+        )
+
+
+def test_analyzer_does_not_combine_another_links_time_only_deadline():
+    text = (
+        "설문 제출 마감: 9월 30일까지\nhttps://forms.gle/one\n\n"
+        "리포트 제출 마감: 오후 6시까지\nhttps://forms.gle/two"
+    )
+    response = analysis_json(
+        deadline_at="2026-09-30T18:00:00+09:00",
+        deadline_source_text="9월 30일까지 오후 6시까지",
+    )
+    client = SequenceChatClient([response] * 3)
+
+    with pytest.raises(AiClientError) as error:
+        NoticeAnalyzer(client, sleeper=lambda seconds: None).analyze(
+            text, "https://forms.gle/one", POSTED_AT
+        )
+
+    assert not error.value.auto_retryable
+
+
+@pytest.mark.parametrize("schedule", ["", "발표 시작: 10월 1일 오후 6시\n"])
+def test_analyzer_keeps_explicit_common_deadline_with_a_reference_link(schedule):
+    text = (
+        "설문 제출: https://forms.gle/one\n\n"
+        "모든 제출 마감: 9월 30일까지\n"
+        f"{schedule}"
+        "참고 문서: https://docs.google.com/document/d/rules"
+    )
+    response = analysis_json(
+        deadline_at="2026-09-30T23:59:00+09:00", deadline_source_text="9월 30일까지"
+    )
+    client = SequenceChatClient([response] * 3)
+
+    result = NoticeAnalyzer(client, sleeper=lambda seconds: None).analyze(
+        text, "https://forms.gle/one", POSTED_AT
+    )
+
+    assert result.deadline_at.isoformat() == "2026-09-30T23:59:00+09:00"
+
+
+def test_analyzer_preserves_changed_deadline_in_single_target_link_paragraph():
+    text = (
+        "설문 제출 마감 변경 전: 9월 30일까지\n"
+        "설문 제출 마감 변경 후: 10월 1일까지\nhttps://forms.gle/one\n\n"
+        "리포트 제출 마감: 10월 2일까지\nhttps://forms.gle/two"
+    )
+    response = analysis_json(
+        deadline_at="2026-10-01T23:59:00+09:00", deadline_source_text="10월 1일까지"
+    )
+    client = SequenceChatClient([response] * 3)
+
+    result = NoticeAnalyzer(client, sleeper=lambda seconds: None).analyze(
+        text, "https://forms.gle/one", POSTED_AT
+    )
+
+    assert result.deadline_at.isoformat() == "2026-10-01T23:59:00+09:00"
+
+
+@pytest.mark.parametrize(
+    "common_instruction", ["공통 마감 시간: 오후 6시", "모두 기한 내 제출해 주세요."]
+)
+def test_analyzer_rejects_other_deadline_beside_a_common_instruction(common_instruction):
+    text = (
+        "설문 제출 마감: 9월 30일까지\nhttps://forms.gle/one\n\n"
+        f"{common_instruction}\n"
+        "리포트 제출 마감: 10월 1일 오후 6시까지\nhttps://forms.gle/two"
+    )
+    response = analysis_json(
+        deadline_at="2026-10-01T18:00:00+09:00",
+        deadline_source_text="10월 1일 오후 6시까지",
+    )
+    client = SequenceChatClient([response] * 3)
+
+    with pytest.raises(AiClientError):
+        NoticeAnalyzer(client, sleeper=lambda seconds: None).analyze(
+            text, "https://forms.gle/one", POSTED_AT
+        )
+
+
+@pytest.mark.parametrize(
+    ("target_deadline", "other_deadline", "selected_deadline"),
+    [
+        ("설문 제출 마감: 9월 30일까지", "10월 1일까지", "2026-10-01T23:59:00+09:00"),
+        ("설문은 9월 30일까지", "10월 1일까지", "2026-10-01T23:59:00+09:00"),
+        ("설문은 9월 30일 오후 6시까지", "9월 30일 오후 5시까지", "2026-09-30T17:00:00+09:00"),
+    ],
+)
+def test_analyzer_rejects_an_unassigned_deadline_between_link_paragraphs(
+    target_deadline, other_deadline, selected_deadline
+):
+    text = (
+        f"{target_deadline}\nhttps://forms.gle/one\n\n"
+        f"리포트 제출 마감: {other_deadline}\n\nhttps://forms.gle/two"
+    )
+    response = analysis_json(deadline_at=selected_deadline, deadline_source_text=other_deadline)
+    client = SequenceChatClient([response] * 3)
+
+    with pytest.raises(AiClientError) as error:
+        NoticeAnalyzer(client, sleeper=lambda seconds: None).analyze(
+            text, "https://forms.gle/one", POSTED_AT
+        )
+
+    assert not error.value.auto_retryable
+
+
+@pytest.mark.parametrize("time_line", ["마감 시간: 오후 6시", "오후 6시까지"])
+def test_analyzer_does_not_drop_separate_time_after_a_shared_date_with_another_link(time_line):
+    text = (
+        "설문 제출: https://forms.gle/one\n\n"
+        f"모든 제출 마감: 9월 20일까지\n{time_line}\n"
+        "참고 문서: https://docs.google.com/document/d/rules"
+    )
+    client = SequenceChatClient([analysis_json()] * 3)
+
+    with pytest.raises(AiClientError):
+        NoticeAnalyzer(client, sleeper=lambda seconds: None).analyze(
+            text, "https://forms.gle/one", POSTED_AT
+        )
+
+
+def test_analyzer_rejects_ambiguous_deadline_assignment_in_shared_link_paragraph():
+    text = (
+        "설문 제출 마감: 9월 20일까지\nhttps://forms.gle/one\n"
+        "리포트 제출 마감: 10월 1일까지\nhttps://forms.gle/two"
+    )
+    client = SequenceChatClient([analysis_json()] * 3)
+
+    with pytest.raises(AiClientError) as error:
+        NoticeAnalyzer(client, sleeper=lambda seconds: None).analyze(
+            text, "https://forms.gle/one", POSTED_AT
+        )
+
+    assert not error.value.auto_retryable
+
+
+def test_analyzer_retains_shared_link_paragraph_with_one_deadline():
+    text = "제출 마감: 9월 20일까지\nhttps://forms.gle/one\nhttps://docs.google.com/document/d/two"
+    client = SequenceChatClient([analysis_json()] * 3)
+
+    result = NoticeAnalyzer(client, sleeper=lambda seconds: None).analyze(
+        text, "https://forms.gle/one", POSTED_AT
+    )
+
+    assert result.deadline_at.isoformat() == "2026-09-20T23:59:00+09:00"
 
 
 @pytest.mark.parametrize("title", ["A" * 256, "제목\x00"])

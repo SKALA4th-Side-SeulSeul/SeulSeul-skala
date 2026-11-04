@@ -28,8 +28,6 @@ OLLAMA_OUTPUT_SCHEMA = {
     "required": ["title", "summary", "deadline_at", "deadline_source_text"],
 }
 MAX_RETRY_AFTER_SECONDS = 60.0
-# 오류 응답 본문은 원인 파악에 필요한 앞부분만 메시지에 담는다.
-ERROR_BODY_PREVIEW_CHARS = 200
 
 
 class AiClientError(Exception):
@@ -140,9 +138,10 @@ class OpenAICompatibleChatClient:
             except AiClientError as error:
                 error.auto_retryable = retryable
                 raise
+            # 서버·프록시가 토큰이나 요청 원문을 반사할 수 있어 오류 본문은 저장하지 않는다.
             raise AiClientError(
                 f"AI 서버가 오류를 반환했습니다. 상태 코드: {response.status_code}, "
-                f"모델: {self._model}, 응답: {response.text[:ERROR_BODY_PREVIEW_CHARS]}",
+                f"모델: {self._model}",
                 retryable=retryable,
                 retry_after_seconds=retry_after,
                 auto_retryable=retryable,

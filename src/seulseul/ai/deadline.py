@@ -88,13 +88,6 @@ AMPM_CLOCK = re.compile(
     rf"\s*(?P<period>{_LATIN_PERIOD})(?![A-Za-z])",
     re.IGNORECASE,
 )
-# 호환성을 위해 남긴 숫자형 시각 정규식이다. 실제 검증은 parse_time_expressions가 담당한다.
-CLOCK = re.compile(
-    rf"(?<![\d가-힣])(?:(?:{_KOREAN_PERIOD})\s*)?\d{{1,2}}"
-    r"(?:\s*:\s*\d{1,2}(?:\s*:\s*\d{1,2})?|\s*시(?:\s*\d{1,2}\s*분)?"
-    r"(?:\s*\d{1,2}\s*초)?)",
-    re.IGNORECASE,
-)
 SYMBOLIC_CLOCK = re.compile(r"정오|자정")
 TIME_HINT = re.compile(
     rf"(?:{_KOREAN_PERIOD}|정오|자정|"
