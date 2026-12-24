@@ -404,7 +404,8 @@ def test_view_formats_human_activity_without_internal_identifiers(operations):
                 (
                     "seulseul-prod-bot-1  | "
                     "2026-09-22 05:46:31,339 INFO main.py:handle_message_event: "
-                    "메시지 이벤트 제외: channel=C0BE3PB2STC ts=1790055990.976559"
+                    "메시지 이벤트 제외: channel=C0BE3PB2STC ts=1790055990.976559 "
+                    "reason=제출 링크 아님(naver.me, drive.google.com)"
                 ),
                 (
                     "seulseul-prod-bot-1  | "
@@ -454,6 +455,7 @@ def test_view_formats_human_activity_without_internal_identifiers(operations):
     assert result.returncode == 0, result.stderr
     assert "시각 | 상태 | 주체 | 작업 결과" in result.stdout
     assert "Slack | 수집 대상이 아닌 메시지를 무시했습니다" in result.stdout
+    assert "무시했습니다 · 제출 링크 아님(naver.me, drive.google.com)" in result.stdout
     assert "홍길동 | 체크리스트 새로고침 완료 · 개인 DM 갱신 완료" in result.stdout
     assert "김철수 | 공지 완료 처리 실패 · 운영자 확인 필요" in result.stdout
     assert "trace-hidden" not in result.stdout

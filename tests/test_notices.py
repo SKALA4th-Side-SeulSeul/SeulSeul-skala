@@ -1846,3 +1846,140 @@ def test_retry_cli_wires_dependencies_and_closes_resources(
         client_constructor.assert_not_called()
         service_constructor.assert_not_called()
         assert "설정" in capsys.readouterr().out or mode == "config_error"
+
+
+FORM_LINK = "https://forms.example.test/task"
+FORWARDED_TS = "1789257600.000100"  # MESSAGE_TS 하루 전
+
+
+def rich_text_blocks(*elements):
+    return [
+        {"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": [*elements]}]}
+    ]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {
+            "text": "9월 20일까지 신청하기",
+            "blocks": rich_text_blocks(
+                {"type": "text", "text": "9월 20일까지 "},
+                {"type": "link", "url": FORM_LINK, "text": "신청하기"},
+            ),
+        },
+        {
+            "text": "",
+            "subtype": "bot_message",
+            "bot_id": "BWORKFLOW",
+            "blocks": [
+                {"type": "section", "text": {"type": "mrkdwn", "text": "9월 20일까지 제출"}},
+                {
+                    "type": "actions",
+                    "elements": [{"type": "button", "text": {"text": "설문"}, "url": FORM_LINK}],
+                },
+            ],
+        },
+        {
+            "text": "",
+            "subtype": "bot_message",
+            "bot_id": "BLEGACY",
+            "attachments": [{"text": f"9월 20일까지 제출 <{FORM_LINK}>"}],
+        },
+        {
+            "text": "확인 부탁드립니다",
+            "attachments": [
+                {
+                    "is_share": True,
+                    "ts": FORWARDED_TS,
+                    "text": f"9월 20일까지 제출 <{FORM_LINK}>",
+                }
+            ],
+        },
+        {
+            "text": "",
+            "attachments": [
+                {
+                    "is_msg_unfurl": True,
+                    "ts": MESSAGE_TS,
+                    "message_blocks": [
+                        {
+                            "message": {
+                                "blocks": rich_text_blocks(
+                                    {"type": "text", "text": "오늘까지 9월 20일까지 제출 "},
+                                    {"type": "link", "url": FORM_LINK},
+                                )
+                            }
+                        }
+                    ],
+                }
+            ],
+        },
+    ],
+)
+def test_links_outside_message_text_are_collected(overrides):
+    notices = record(NoticeService({ALLOWED_CHANNEL}), channel_message(**overrides))
+
+    assert [notice.canonical_url for notice in notices] == [FORM_LINK]
+    assert "9월 20일까지" in notices[0].text
+
+
+def test_message_text_with_a_form_link_is_kept_without_link_previews():
+    text = f"9월 20일까지 제출 <{FORM_LINK}>"
+    preview = {"from_url": FORM_LINK, "title": "설문", "title_link": "https://docs.example.test/x"}
+
+    parsed = parse_notice_event(
+        channel_message(
+            text=text,
+            blocks=rich_text_blocks({"type": "text", "text": "다른 표현"}),
+            attachments=[preview],
+        ),
+        {ALLOWED_CHANNEL},
+        None,
+    )
+
+    assert parsed.text == text
+
+
+def test_link_preview_is_not_a_notice():
+    preview = {"from_url": "https://news.example.test", "title_link": FORM_LINK, "text": "기사"}
+    event = channel_message(text="참고 https://news.example.test", attachments=[preview])
+
+    assert record(NoticeService({ALLOWED_CHANNEL}), event) == []
+
+
+@pytest.mark.parametrize(
+    ("overrides", "reason"),
+    [
+        ({"channel": "C9999999999"}, "공지 채널로 설정되지 않은 채널"),
+        ({"subtype": "channel_join"}, "공지가 아닌 시스템 메시지"),
+        ({"thread_ts": "1789343000.000001"}, "스레드 답글"),
+        ({"subtype": "thread_broadcast"}, "스레드 답글"),
+        ({"bot_id": "BSEULSEUL"}, "SeulSeul 봇 메시지"),
+        ({"text": " "}, "본문 없음"),
+        ({"text": "점심 메뉴 안내"}, "링크 없음"),
+        (
+            {"text": "https://naver.me/secret?id=1 https://drive.google.com/private"},
+            "제출 링크 아님(naver.me, drive.google.com)",
+        ),
+        (
+            {
+                "text": "공유합니다",
+                "attachments": [
+                    {
+                        "is_share": True,
+                        "ts": FORWARDED_TS,
+                        "text": f"오늘까지 제출 <{FORM_LINK}>",
+                    }
+                ],
+            },
+            "전달 원문의 게시일이 달라 마감을 확정할 수 없음",
+        ),
+    ],
+)
+def test_skipped_message_has_a_reason_without_content(overrides, reason):
+    service = NoticeService({ALLOWED_CHANNEL})
+    event = channel_message(**overrides)
+
+    assert service.parse_event(event, "USEULSEUL", "BSEULSEUL") is None
+    assert service.exclusion_reason(event, "USEULSEUL", "BSEULSEUL") == reason

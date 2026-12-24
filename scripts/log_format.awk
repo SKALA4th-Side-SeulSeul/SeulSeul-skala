@@ -225,7 +225,10 @@ function flush_pending(trace, operation, actor, received_time) {
         next
     }
     if (body ~ /메시지 이벤트 제외:/) {
-        print_row(time, "무시", "Slack", "수집 대상이 아닌 메시지를 무시했습니다")
+        summary = "수집 대상이 아닌 메시지를 무시했습니다"
+        reason = plain_value(body, "reason")
+        if (reason != "") summary = summary " · " reason
+        print_row(time, "무시", "Slack", summary)
         next
     }
     if (body ~ /메시지 이벤트 처리:/) {

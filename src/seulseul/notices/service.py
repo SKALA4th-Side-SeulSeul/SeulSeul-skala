@@ -11,20 +11,25 @@ from zoneinfo import ZoneInfo
 
 from seulseul.ai.client import AiClientError
 from seulseul.ai.model import NoticeAnalysis
-from seulseul.notices.events import NoticeMessageEvent, parse_notice_event
+from seulseul.notices.events import (
+    NoticeMessageEvent,
+    evaluate_notice_event,
+    parse_notice_event,
+)
 from seulseul.notices.model import Notice
 from seulseul.notices.repository import (
     AmbiguousNoticeError,
     InMemoryNoticeRepository,
     NoticeRepository,
 )
-from seulseul.notices.urls import canonicalize_url, extract_notice_urls
+from seulseul.notices.urls import canonicalize_url, extract_notice_urls, linked_hosts
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_STORED_NOTICES = 50
 SEOUL_TIMEZONE = ZoneInfo("Asia/Seoul")
 AUTO_RETRY_DELAYS = (300, 900, 3600)
+MAX_LOGGED_HOSTS = 3
 
 
 class NoticeAnalyzerProtocol(Protocol):
@@ -74,6 +79,18 @@ class NoticeService:
         if parsed is not None and parsed.kind == "created" and not extract_notice_urls(parsed.text):
             return None
         return parsed
+
+    def exclusion_reason(
+        self, event: Mapping[str, Any], bot_user_id: str | None, bot_id: str | None = None
+    ) -> str:
+        """수집하지 않은 이유. 본문·작성자·전체 URL은 포함하지 않는다."""
+        result = evaluate_notice_event(event, self._allowed_channel_ids, bot_user_id, bot_id)
+        if isinstance(result, str):
+            return result
+        hosts = linked_hosts(result.text)
+        if not hosts:
+            return "링크 없음"
+        return f"제출 링크 아님({', '.join(hosts[:MAX_LOGGED_HOSTS])})"
 
     def stored_permalink(self, workspace_id: str, event: NoticeMessageEvent) -> str | None:
         notices = self._repository.source_notices(workspace_id, event.channel_id, event.message_ts)

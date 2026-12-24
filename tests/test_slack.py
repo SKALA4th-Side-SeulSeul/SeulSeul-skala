@@ -799,6 +799,18 @@ def test_event_without_workspace_never_looks_up_permalink():
     provider.get_message_permalink.assert_not_called()
 
 
+def test_skipped_message_logs_its_reason_without_content(caplog):
+    caplog.set_level(logging.INFO)
+    dispatch_message(
+        create_message_event_handler(NoticeService({CHANNEL_ID}), Mock()),
+        channel_message(text="비공개 내용 https://naver.me/secret"),
+    )
+
+    assert "메시지 이벤트 제외:" in caplog.text
+    assert "reason=제출 링크 아님(naver.me)" in caplog.text
+    assert "비공개 내용" not in caplog.text and "secret" not in caplog.text
+
+
 def test_slack_web_client_returns_message_permalink() -> None:
     client = FakeSlackWebClient({"permalink": PERMALINK})
 
