@@ -131,6 +131,7 @@ AI 요청 형식은 `ai/client.py`, 결과의 의미 검증은 `ai/service.py`�
 | Slack API | `slack/client.py` | Web API·DM 전송·메시지 갱신·삭제 | Slack 호출은 이 경계 안에 둠 |
 | 화면 | `slack/views.py` | Block Kit과 표시 문자열 | 화면 문구 변경 시 `BOARD_PRESENTATION_VERSION` 확인 |
 | 공지 | `notices/service.py` | 링크·채널·원본 버전·대상·AI 상태 | 수정·삭제 경합과 재시도 규칙의 중심 |
+| 메시지 본문 | `notices/content.py` | `text`·`blocks`·전달 원문에서 공지 본문 구성 | 링크 미리보기를 섞지 않는지, 전달 원문의 게시일이 같은지 확인 |
 | URL | `notices/urls.py` | 링크 추출·정규화 순수 함수 | AI·수동 콘솔도 이 모듈에서 직접 가져옴 |
 | 수동 콘솔 | `notices/manual_console.py`, `manual_edit.py`, `console_input.py` | 등록·수정·삭제 화면과 공통 입력·취소·표시 | CLI 경로·붙여넣기·확인 절차 유지 |
 | 공지 DB | `notices/repository.py`, `notices/model.py` | 원본·공지 조회/저장·이벤트 적용 | 트랜잭션·잠금 영향 확인 |
@@ -148,7 +149,7 @@ AI 요청 형식은 `ai/client.py`, 결과의 의미 검증은 `ai/service.py`�
 
 | 바꾸려는 것 | 먼저 열 파일 | 함께 확인할 것 |
 | --- | --- | --- |
-| 어떤 Slack 메시지를 공지로 볼지 | `notices/events.py`, `notices/service.py` | `PRODUCT.md`, 공지 서비스 테스트 |
+| 어떤 Slack 메시지를 공지로 볼지 | `notices/events.py`, `notices/content.py`, `notices/service.py` | `PRODUCT.md`, 공지 서비스 테스트 |
 | AI 프롬프트/모델/timeout | `ai/client.py`, `ai/service.py`, `config.py` | JSON 스키마, 실패·재시도 테스트 |
 | 마감일 해석 | `ai/deadline.py`, `ai/service.py` | `Asia/Seoul`, 게시일, 타임테이블 분리 |
 | 공지 수정·삭제 | `notices/events.py`, `notices/service.py`, `notices/repository.py` | `notice_sources`, 완료 상태 보존 |
