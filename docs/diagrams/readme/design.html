@@ -21,11 +21,8 @@ b,h3{font-weight:700}h3{font-size:19px;line-height:1.3;letter-spacing:-.02em}
 #hero h1{font-size:104px;font-weight:800;line-height:1;letter-spacing:-.05em;color:#fff8ab}
 #hero p{font-size:33px;font-weight:700;line-height:1.35;letter-spacing:-.025em;margin-top:30px}
 #hero small{display:block;font-size:19px;font-weight:500;margin-top:16px;color:#dfe9ff}
-/* 기술 */
+/* 다크 모드 아이콘 */
 .dark .ico[data-i=slack]{background:#74307e!important}.dark .ico[data-i=ngrok]{background:#45437a!important}
-#stack{padding:24px 24px;display:grid;grid-template-columns:repeat(5,1fr);gap:14px}
-#stack .card{padding:20px 14px 18px 18px}#stack .ico{width:54px;height:54px;border-radius:15px}#stack .ico svg{width:31px;height:31px}
-#stack h3{margin:14px 0 3px;white-space:nowrap}#stack .sub{font-size:14.5px;line-height:1.42}
 /* DM */
 #dm{padding:40px;display:grid;grid-template-columns:1fr 344px;gap:28px}
 #dm>div{display:flex;flex-direction:column}#dm .msg{align-content:start}#dm>div:first-child .msg{flex:1}
@@ -57,18 +54,13 @@ b,h3{font-weight:700}h3{font-size:19px;line-height:1.3;letter-spacing:-.02em}
 .row{display:flex;gap:13px;align-items:center}.row .sub{font-size:14px;line-height:1.4}
 .lab{position:absolute;font-size:14px;font-weight:700;color:var(--ink);transform:translate(-50%,-100%);white-space:nowrap;text-align:center;line-height:1.3}
 /* 과정 */
-#process{padding:40px 36px 36px}
-.nums{display:flex;gap:64px;margin:0 6px 36px}.nums div{font-size:16px;font-weight:600;color:var(--sub)}.nums strong{display:block;font-size:60px;font-weight:800;line-height:1.05;letter-spacing:-.045em;color:var(--ink)}
-.perch{position:absolute;right:62px;top:29px;height:142px}
-#process{height:592px}
-#process .sheet{position:absolute;left:28px;right:28px;top:162px;height:402px;border-radius:20px}
-.wk{position:absolute;top:202px;height:348px;background:var(--canvas);opacity:.6;border-radius:8px}
-.ax{position:absolute;top:174px;font-size:13.5px;font-weight:600;color:var(--sub)}
-.gp,.gn,.gd{position:absolute;height:36px;line-height:36px;white-space:nowrap}
-.gp{left:52px;font-size:15px;font-weight:800;color:var(--link)}.gn{left:104px;font-size:16px;font-weight:700}
-.gd{font-size:13.5px;font-weight:600;color:var(--sub)}
-.bar{position:absolute;height:24px;border-radius:8px;background:var(--barc)}.bar.k{background:var(--blue)}
-.sep{position:absolute;left:52px;right:52px;height:1px;background:var(--hair)}
+#process{height:350px}
+#process .sheet{position:absolute;left:24px;right:24px;top:24px;height:302px;border-radius:20px}
+.wk{position:absolute;top:66px;height:248px;background:var(--canvas);opacity:.6;border-radius:8px}
+.ax{position:absolute;top:36px;font-size:15px;font-weight:600;color:var(--sub)}
+.gn,.gd{position:absolute;height:40px;line-height:40px;white-space:nowrap}
+.gn{left:48px;font-size:18px;font-weight:700}.gd{font-size:15px;font-weight:600;color:var(--sub)}
+.bar{position:absolute;height:24px;border-radius:8px;background:var(--barc)}
 .solid .d{color:#fff8ab}
 /* 데이터 */
 #data{height:562px}
@@ -81,8 +73,6 @@ b,h3{font-weight:700}h3{font-size:19px;line-height:1.3;letter-spacing:-.02em}
 #data .say h3{margin-bottom:8px}
 </style></head><body>
 <div class="art" id="hero"><div class="t"><h1>슬슬</h1><p>Slack 공지를<br>내 할 일로 바꿔 줍니다</p><small>제출 링크와 마감일을 찾아 개인 DM에 정리하는 봇</small></div><img src="parts/bird.png" alt=""></div>
-
-<div class="art" id="stack"><div class="card"><span class="ico" style="background:#3776ab" data-i="python"></span><h3>Python 3.11</h3><div class="sub">봇 전체를<br>작성한 언어</div></div><div class="card"><span class="ico" style="background:#4a154b" data-i="slack"></span><h3>Slack</h3><div class="sub">Socket Mode로<br>이벤트 수신</div></div><div class="card"><span class="ico" style="background:#4169e1" data-i="postgresql"></span><h3>PostgreSQL 18</h3><div class="sub">공지와 할 일,<br>완료 기록 저장</div></div><div class="card"><span class="ico" style="background:#76b900" data-i="nvidia"></span><h3>NVIDIA</h3><div class="sub">Build API로<br>공지와 마감 분석</div></div><div class="card"><span class="ico" style="background:#2496ed" data-i="docker"></span><h3>Docker</h3><div class="sub">Compose로<br>봇과 DB 실행</div></div></div>
 
 <div class="art" id="dm">
 <div><h2>내 할 일은 DM 하나에 모입니다</h2>
@@ -115,49 +105,33 @@ b,h3{font-weight:700}h3{font-size:19px;line-height:1.3;letter-spacing:-.02em}
 <div class="card solid" id="bot" style="left:294px;top:100px;width:372px;height:196px;padding:20px"><div class="row"><img src="parts/logo-256.png" style="width:54px;height:54px;border-radius:15px;border:3px solid #fff" alt=""><div><h3>슬슬 봇</h3><div class="sub">Python 3.11, 한 프로세스로 실행</div></div></div><div class="pills"><span>공지 수집</span><span>AI 분석</span><span>마감 검증</span><span>체크리스트</span><span>마감 알림</span><span>자동 재처리</span></div></div>
 <div class="card" id="pg" style="left:294px;top:356px;width:186px;height:84px;padding:0 14px;display:grid;align-content:center"><div class="row"><span class="ico" style="background:#4169e1" data-i="postgresql"></span><div><h3 style="font-size:17px">PostgreSQL</h3><div class="sub">내부 접속만 허용</div></div></div></div>
 <div class="card" id="adm" style="left:516px;top:356px;width:150px;height:84px;padding:0 15px;display:grid;align-content:center"><div><h3 style="font-size:17px">관리 콘솔</h3><div class="sub" style="font-size:14px">재처리, 백업, 로그</div></div></div>
-<div class="card" id="oa" style="left:294px;top:460px;width:372px;height:70px;padding:0 16px;display:grid;align-content:center"><div class="row"><span class="ico" style="background:#1f1e37" data-i="ngrok"></span><div><h3 style="font-size:17px">앱 설치 서버</h3><div class="sub">다른 워크스페이스에 설치할 때만 씁니다</div></div></div></div>
+<div class="card" id="oa" style="left:294px;top:460px;width:372px;height:70px;padding:0 16px;display:grid;align-content:center"><div class="row"><span class="ico" style="background:#1f1e37" data-i="ngrok"></span><div><h3 style="font-size:17px">앱 설치 서버</h3><div class="sub">설치용 주소만 ngrok으로 엽니다</div></div></div></div>
 <div class="card" id="sl" style="left:32px;top:134px;width:136px;height:128px;padding:18px"><span class="ico" style="background:#4a154b" data-i="slack"></span><h3 style="margin-top:9px;font-size:18px">Slack</h3><div class="sub" style="font-size:14px;line-height:1.3">공지, 버튼, DM</div></div>
 <div class="card" id="nv" style="left:792px;top:134px;width:136px;height:128px;padding:18px"><span class="ico" style="background:#76b900" data-i="nvidia"></span><h3 style="margin-top:9px;font-size:18px">NVIDIA</h3><div class="sub" style="font-size:14px;line-height:1.3">Build API</div></div>
 <div class="card" id="op" style="left:792px;top:356px;width:136px;height:84px;padding:0 18px;display:grid;align-content:center"><div><h3 style="font-size:18px">운영자</h3><div class="sub" style="font-size:14px">터미널에서 접속</div></div></div>
 </div>
 
-<div class="art" id="process"><div class="nums"><div><strong>8주</strong>개발 기간</div><div><strong>845개</strong>자동 테스트</div><div><strong>46건</strong>설계 결정 기록</div></div><img class="perch" src="parts/bird.png" alt="">
-<div class="card sheet"></div>
+<div class="art" id="process"><div class="card sheet"></div>
 <div class="wk" style="left:316.0px;width:65.8px"></div>
 <div class="ax" style="left:323.0px">9.07</div>
 <div class="ax" style="left:388.8px">9.14</div>
 <div class="wk" style="left:447.6px;width:65.8px"></div>
 <div class="ax" style="left:454.6px">9.21</div>
-<div class="ax" style="left:520.3px">9.28</div>
-<div class="wk" style="left:579.1px;width:65.8px"></div>
-<div class="ax" style="left:586.1px">10.05</div>
-<div class="ax" style="left:651.9px">10.12</div>
-<div class="wk" style="left:710.7px;width:65.8px"></div>
-<div class="ax" style="left:717.7px">10.19</div>
-<div class="ax" style="left:783.4px">10.26</div>
-<div class="wk" style="left:842.2px;width:65.8px"></div>
-<div class="ax" style="left:849.2px">11.02</div>
-<div class="gp" style="top:214px">기반</div>
-<div class="gn" style="top:214px">저장소와 협업 규칙</div><div class="bar" style="left:316.0px;top:220px;width:75.2px"></div>
-<div class="gd" style="left:400.2px;top:214px">9.07 ~ 9.14</div>
-<div class="gn" style="top:252px">공지 수집과 AI 분석</div><div class="bar" style="left:381.8px;top:258px;width:37.6px"></div>
-<div class="gd" style="left:428.4px;top:252px">9.14 ~ 9.17</div>
-<div class="gn" style="top:290px">가입과 체크리스트 DM</div><div class="bar" style="left:400.6px;top:296px;width:18.8px"></div>
-<div class="gd" style="left:428.4px;top:290px">9.16 ~ 9.17</div>
-<div class="gp" style="top:342px">운영</div>
-<div class="sep" style="top:334px"></div>
-<div class="gn" style="top:342px">서버 배포와 백업</div><div class="bar k" style="left:438.2px;top:348px;width:28.2px"></div>
-<div class="gd" style="left:475.3px;top:342px">9.20 ~ 9.22</div>
-<div class="gn" style="top:380px">마감일 원문 대조</div><div class="bar" style="left:447.6px;top:386px;width:94.0px"></div>
-<div class="gd" style="left:550.5px;top:380px">9.21 ~ 9.30</div>
-<div class="gp" style="top:432px">개선</div>
-<div class="sep" style="top:424px"></div>
-<div class="gn" style="top:432px">마감 알림과 관리 콘솔</div><div class="bar" style="left:513.3px;top:438px;width:94.0px"></div>
-<div class="gd" style="left:616.3px;top:432px">9.28 ~ 10.07</div>
-<div class="gn" style="top:470px">첨부 공지와 로그 검색</div><div class="bar" style="left:729.5px;top:476px;width:56.4px"></div>
-<div class="gd" style="left:794.8px;top:470px">10.21 ~ 10.26</div>
-<div class="gn" style="top:508px">전체 점검, 16건 수정</div><div class="bar" style="left:861.0px;top:514px;width:9.4px"></div>
-<div class="gd" style="right:108.0px;top:508px">11.04</div>
+<div class="ax" style="left:520.4px">9.28</div>
+<div class="wk" style="left:579.2px;width:65.8px"></div>
+<div class="ax" style="left:586.2px">10.05</div>
+<div class="ax" style="left:652.0px">10.12</div>
+<div class="wk" style="left:710.8px;width:65.8px"></div>
+<div class="ax" style="left:717.8px">10.19</div>
+<div class="ax" style="left:783.6px">10.26</div>
+<div class="wk" style="left:842.4px;width:65.8px"></div>
+<div class="ax" style="left:849.4px">11.02</div>
+<div class="gn" style="top:70px">저장소와 협업 규칙</div><div class="bar" style="left:316.0px;top:78px;width:75.2px"></div><div class="gd" style="left:400.2px;top:70px">9.07 ~ 9.14</div>
+<div class="gn" style="top:110px">공지 분석과 체크리스트 DM</div><div class="bar" style="left:381.8px;top:118px;width:37.6px"></div><div class="gd" style="left:428.4px;top:110px">9.14 ~ 9.17</div>
+<div class="gn" style="top:150px">서버 배포와 마감일 대조</div><div class="bar" style="left:438.2px;top:158px;width:103.4px"></div><div class="gd" style="left:550.6px;top:150px">9.20 ~ 9.30</div>
+<div class="gn" style="top:190px">마감 알림과 관리 콘솔</div><div class="bar" style="left:513.4px;top:198px;width:94.0px"></div><div class="gd" style="left:616.4px;top:190px">9.28 ~ 10.07</div>
+<div class="gn" style="top:230px">첨부 공지와 로그 검색</div><div class="bar" style="left:729.6px;top:238px;width:56.4px"></div><div class="gd" style="left:795.0px;top:230px">10.21 ~ 10.26</div>
+<div class="gn" style="top:270px">전체 점검, 16건 수정</div><div class="bar" style="left:861.2px;top:278px;width:9.4px"></div><div class="gd" style="right:107.8px;top:270px">11.04</div>
 </div>
 
 <div class="art" id="data">
