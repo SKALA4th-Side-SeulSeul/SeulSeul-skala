@@ -1,0 +1,2 @@
+# Windows에서 받아도 셸·AWK 스크립트가 LF로 유지되어야 Bash와 서버에서 실행된다.
+* text=auto eol=lf

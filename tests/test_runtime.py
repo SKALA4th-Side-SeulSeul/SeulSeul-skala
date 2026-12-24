@@ -162,7 +162,7 @@ def test_local_oauth_credentials_are_excluded_from_git_and_docker():
         check=False,
     )
     assert ignored.returncode == 0
-    assert "/data/oauth/" in (ROOT / ".dockerignore").read_text().splitlines()
+    assert "/data/oauth/" in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
 
 
 def test_bot_entrypoint_disables_bolt_auto_oauth_without_affecting_other_env(monkeypatch):
@@ -191,8 +191,8 @@ def test_bot_entrypoint_disables_bolt_auto_oauth_without_affecting_other_env(mon
 
 
 def test_production_bot_uses_the_static_token_entrypoint():
-    compose = (ROOT / "compose.prod.yaml").read_text()
-    dockerfile = (ROOT / "Dockerfile").read_text()
+    compose = (ROOT / "compose.prod.yaml").read_text(encoding="utf-8")
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
 
     assert 'entrypoint: ["/app/scripts/run_bot.sh"]' in compose
     assert 'command: ["python", "-m", "seulseul.main"]' in compose
@@ -200,7 +200,7 @@ def test_production_bot_uses_the_static_token_entrypoint():
 
 
 def test_production_app_containers_use_seoul_timezone_for_library_logs():
-    compose = (ROOT / "compose.prod.yaml").read_text()
+    compose = (ROOT / "compose.prod.yaml").read_text(encoding="utf-8")
 
     assert "TZ: Asia/Seoul" in compose
 
