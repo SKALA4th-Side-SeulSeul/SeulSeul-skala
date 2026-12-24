@@ -1694,3 +1694,75 @@ def test_notice_analysis_changes_preserve_student_completion(daily_system):
     service.run_due()
     assert messenger.updated[-1][2].items[0].title == "수정된 제목"
     assert messenger.updated[-1][2].items[0].completed
+
+
+def record_statements(factory):
+    statements = []
+
+    def remember(connection, cursor, statement, *args):
+        statements.append(statement)
+
+    event.listen(factory.kw["bind"], "before_cursor_execute", remember)
+    return statements
+
+
+def test_unchanged_refresh_does_not_write_or_call_slack(daily_system):
+    factory, _, messenger, _, service = daily_system
+    add_student(factory)
+    add_notice(factory)
+    service.run_due()
+    before = get_daily(factory)[0]
+    statements = record_statements(factory)
+
+    service.run_due()
+    click(service, before, "refresh")
+
+    assert [item for item in statements if not item.startswith("SELECT")] == []
+    assert len(messenger.sent) == 1 and messenger.updated == []
+    after = get_daily(factory)[0]
+    assert (after.status, after.content_hash) == ("sent", before.content_hash)
+
+
+def test_unchanged_refresh_still_delivers_the_next_change(daily_system):
+    factory, _, messenger, _, service = daily_system
+    add_student(factory)
+    add_notice(factory)
+    service.run_due()
+    service.run_due()
+    add_notice(factory, title="새 과제")
+
+    service.run_due()
+
+    assert len(messenger.updated) == 1
+    assert "새 과제" in [item.title for item in messenger.updated[0][2].items]
+    assert get_daily(factory)[0].status == "sent"
+
+
+def test_unchanged_content_is_still_sent_after_a_failed_edit(daily_system):
+    factory, _, messenger, clock, service = daily_system
+    add_student(factory)
+    add_notice(factory)
+    service.run_due()
+    add_notice(factory, title="새 과제")
+    messenger.error = ChecklistDeliveryError("ratelimited", retry_after=10)
+    service.run_due()
+    messenger.error = None
+    clock[0] = NOW + timedelta(seconds=11)
+
+    service.run_due()
+
+    assert len(messenger.updated) == 1
+
+
+def test_recipient_is_looked_up_without_loading_every_student(daily_system):
+    factory, repository, _, _, _ = daily_system
+    add_student(factory)
+    add_student(factory, user="UTWO", class_number=2)
+    statements = record_statements(factory)
+
+    recipient = repository.recipient(WORKSPACE, "UTWO")
+
+    assert (recipient.user_id, recipient.class_number) == ("UTWO", 2)
+    assert repository.recipient(WORKSPACE, "UNKNOWN") is None
+    assert repository.recipient("TOTHER", "UTWO") is None
+    assert all("slack_user_id = ?" in item for item in statements)
