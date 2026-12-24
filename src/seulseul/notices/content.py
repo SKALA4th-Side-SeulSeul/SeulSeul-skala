@@ -5,11 +5,11 @@
 """
 
 from collections.abc import Iterator, Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from seulseul.ai.deadline import depends_on_posted_date
+from seulseul.ai.service import deadline_moves
 from seulseul.notices.urls import extract_notice_urls
 
 SEOUL_TIMEZONE = ZoneInfo("Asia/Seoul")
@@ -36,11 +36,7 @@ def message_text(message: Mapping[str, Any], message_ts: str) -> tuple[str | Non
         attachment_text = _attachment_text(attachment)
         if not extract_notice_urls(attachment_text):
             continue
-        if (
-            shared
-            and depends_on_posted_date(attachment_text)
-            and not _same_day(attachment.get("ts"), message_ts)
-        ):
+        if shared and _deadline_moves(attachment_text, attachment.get("ts"), message_ts):
             # '오늘까지'는 처음 게시한 날 기준이다. 전달한 날로 계산하면 마감이 틀린다.
             skipped = True
             continue
@@ -108,18 +104,30 @@ def _rich_text_value(element: Mapping[str, Any]) -> str:
         label = element.get("text")
         return f"<{element['url']}|{label}>" if isinstance(label, str) else f"<{element['url']}>"
     value = element.get("fallback") if kind == "date" else element.get("text")
-    return value if isinstance(value, str) else ""
+    if not isinstance(value, str):
+        return ""
+    style = element.get("style")
+    if isinstance(style, Mapping) and style.get("strike") and value.strip():
+        # `text`와 같은 표기로 남겨 지운 마감을 구분한다. 표시는 앞뒤 공백 안쪽에 붙인다.
+        return value.replace(value.strip(), f"~{value.strip()}~", 1)
+    return value
 
 
 def _mappings(value: Any) -> list[Mapping[str, Any]]:
     return [item for item in value if isinstance(item, Mapping)] if isinstance(value, list) else []
 
 
-def _same_day(first_ts: Any, second_ts: str) -> bool:
+def _deadline_moves(text: str, original_ts: Any, forwarded_ts: str) -> bool:
+    forwarded = _seoul_time(forwarded_ts)
+    if forwarded is None:
+        return True
+    # 원문 게시일이 없으면 한 달 전과 비교해 '수요일까지', '21일까지'처럼 바뀌는 마감을 거른다.
+    original = _seoul_time(original_ts) or forwarded - timedelta(days=31)
+    return deadline_moves(text, original, forwarded)
+
+
+def _seoul_time(ts: Any) -> datetime | None:
     try:
-        first, second = (
-            datetime.fromtimestamp(float(ts), SEOUL_TIMEZONE).date() for ts in (first_ts, second_ts)
-        )
+        return datetime.fromtimestamp(float(ts), SEOUL_TIMEZONE)
     except (TypeError, ValueError, OverflowError, OSError):
-        return False
-    return first == second
+        return None

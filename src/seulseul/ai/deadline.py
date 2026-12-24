@@ -21,10 +21,15 @@ DATE = re.compile(
 # '3-4반', '1.5배', 'Python 3.11'처럼 날짜와 모양만 같은 숫자를 가려낸다.
 QUANTITY_SUFFIX = re.compile(
     r"반(?!드시)|교시|명|배|회(?!의)|주|장(?!소)|쪽|페이지|층|호|조|단계|시간|분|초|"
-    r"개(?!강)|점(?!심)|%|강(?!의)|챕터|버전|간|\s*(?:일\s*)?(?:정도|내외|동안)"
+    r"개(?!강)|점(?!심)|%|강(?!의)|챕터|버전|간|차(?!례)|\s*(?:일\s*)?(?:정도|내외|동안)"
 )
-VERSION_PREFIX = re.compile(r"(?P<word>[A-Za-z]+)\s*$")
-DEADLINE_WORDS = frozenset({"due", "by", "until", "till", "deadline", "date", "on"})
+# 'Google Form 10.21'은 날짜다. 버전을 붙여 쓰는 이름 뒤에서만, 마감 표시가 없을 때 버전으로 본다.
+VERSION_PREFIX = re.compile(
+    r"(?<![A-Za-z])(?:python|node|java|jdk|version|ver|v)\.?[ \t]*$", re.IGNORECASE
+)
+DATE_MARK_AFTER = re.compile(r"\s*(?:까지|\(\s*[월화수목금토일]|\d{1,2}:\d{2})")
+# Slack 취소선(~10/21~). 기간의 물결표(10/19 ~ 10/21, 10/19~10/21)와 구분한다.
+STRIKETHROUGH = re.compile(r"(?<![^\s(\[*_:：,])~(?=\S)[^~\n<>]*(?<=\S)~(?![\d~])")
 RELATIVE_MONTH_DATE = re.compile(r"(?P<scope>이번|다음)\s*달\s*(?P<day>\d{1,2})\s*일?")
 MONTH_END_DATE = re.compile(
     r"(?:(?:(?P<year>\d{4})\s*년\s*)?(?P<month>\d{1,2})\s*월\s*"
@@ -160,6 +165,11 @@ class ParsedTime:
     day_offset: int = 0
 
 
+def remove_strikethrough(text: str) -> str:
+    """취소선으로 지운 옛 마감을 마감 후보에서 뺀다."""
+    return STRIKETHROUGH.sub("", text)
+
+
 def find_date_expressions(text: str) -> list[re.Match[str]]:
     """지원하는 날짜 표현을 겹치지 않게 찾아 원문 순서로 반환한다."""
     matches: list[re.Match[str]] = []
@@ -196,8 +206,10 @@ def _is_plain_number(text: str, match: re.Match[str]) -> bool:
         return True
     if match["separator"] not in {"-", "."}:
         return False
-    prefix = VERSION_PREFIX.search(text, 0, match.start())
-    return prefix is not None and prefix["word"].lower() not in DEADLINE_WORDS
+    return bool(
+        VERSION_PREFIX.search(text, 0, match.start())
+        and not DATE_MARK_AFTER.match(text, match.end())
+    )
 
 
 def keep_period_end(text: str) -> str:
@@ -212,6 +224,8 @@ def _keep_line_period_end(line: str) -> str:
         if link is None:
             continue
         if index + 1 < len(dates) and dates[index + 1].start() == link.end():
+            if _is_reversed_period(start, dates[index + 1]):
+                continue
             return _keep_line_period_end(line[: start.start()] + line[link.end() :])
         # '10월 19일 ~ 21일'의 끝은 시작과 같은 달이다. 앞선 날짜면 다음 달인지 알 수 없다.
         end = PERIOD_END_DAY.match(line, link.end())
@@ -226,6 +240,14 @@ def _keep_line_period_end(line: str) -> str:
                 end_date = f"{year}-{start['month']}-{end['day']}"
             return line[: start.start()] + end_date + line[end.end() :]
     return line
+
+
+def _is_reversed_period(start: re.Match[str], end: re.Match[str]) -> bool:
+    """'10/23 ~ 10/21'처럼 끝이 앞서면 기간이 아니다. '12/28 ~ 1/3'은 해를 넘긴 기간이다."""
+    if start.re not in {YEAR_DATE, DATE} or end.re not in {YEAR_DATE, DATE}:
+        return False
+    first, last = ((int(match["month"]), int(match["day"])) for match in (start, end))
+    return last < first and not _is_next_year(last[0], first[0])
 
 
 def has_explicit_year(text: str) -> bool:
@@ -243,12 +265,6 @@ def deadline_days(text: str, posted_at: datetime) -> set[date]:
         return {_resolve_date_match(match, posted_day) for match in find_date_expressions(text)}
     except (ValueError, OverflowError) as error:
         raise AiClientError("원문의 마감 날짜가 유효하지 않습니다.") from error
-
-
-def depends_on_posted_date(text: str) -> bool:
-    """게시일을 알아야 날짜가 정해지는 원문인지 확인한다."""
-    dates = find_date_expressions(text)
-    return not dates or any(match.re not in {YEAR_DATE, DATE} for match in dates)
 
 
 def parse_time_expressions(text: str) -> list[ParsedTime]:
@@ -415,8 +431,12 @@ def _resolve_date_match(match: re.Match[str], posted_day: date) -> date:
 
 
 def _yearless_year(month: int, posted_day: date) -> int:
-    """연도 없는 날짜는 게시 연도로 보되, 반년 넘게 지난 달이면 다음 해로 본다(12월 공지의 1/3)."""
-    return posted_day.year + (posted_day.month - month >= 6)
+    """연도 없는 날짜는 게시 연도로 보되, 연말 공지의 1~2월은 다음 해로 본다(12월 공지의 1/3)."""
+    return posted_day.year + _is_next_year(month, posted_day.month)
+
+
+def _is_next_year(month: int, base_month: int) -> bool:
+    return base_month >= 11 and month <= 2
 
 
 def _shift_month(year: int, month: int, offset: int) -> tuple[int, int]:

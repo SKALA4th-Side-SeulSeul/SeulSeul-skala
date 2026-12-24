@@ -1924,6 +1924,86 @@ def test_links_outside_message_text_are_collected(overrides):
     assert "9월 20일까지" in notices[0].text
 
 
+def forwarded_event(text, original, forwarded):
+    message_ts = f"{datetime.fromisoformat(forwarded).timestamp():.6f}"
+    original_ts = f"{datetime.fromisoformat(original).timestamp():.6f}"
+    attachment = {"is_share": True, "ts": original_ts, "text": f"{text}\n<{FORM_LINK}>"}
+    return channel_message(text="확인 부탁드립니다", ts=message_ts, attachments=[attachment])
+
+
+@pytest.mark.parametrize(
+    ("text", "original", "forwarded", "collected"),
+    [
+        # 다른 줄에 날짜가 있어도 마감이 게시일에 따라 달라지면 읽지 않는다.
+        (
+            "발표회는 10/30입니다.\n발표자료는 수요일까지 제출",
+            "2026-10-19T10:00:00+09:00",
+            "2026-10-22T10:00:00+09:00",
+            False,
+        ),
+        (
+            "발표회는 10/30입니다.\n발표자료는 21일까지 제출",
+            "2026-10-19T10:00:00+09:00",
+            "2026-10-22T10:00:00+09:00",
+            False,
+        ),
+        # 연도 없는 날짜는 해가 바뀐 뒤 전달하면 다른 날짜가 된다.
+        ("10/21까지 제출", "2026-10-19T10:00:00+09:00", "2027-01-05T10:00:00+09:00", False),
+        ("10/21까지 제출", "2026-10-19T10:00:00+09:00", "2026-10-20T10:00:00+09:00", True),
+        ("1/3까지 제출", "2026-12-24T10:00:00+09:00", "2027-01-02T10:00:00+09:00", True),
+        ("오늘까지 제출", "2026-10-19T10:00:00+09:00", "2026-10-19T15:00:00+09:00", True),
+    ],
+)
+def test_forwarded_notice_is_read_only_when_its_deadline_does_not_move(
+    text, original, forwarded, collected
+):
+    service = NoticeService({ALLOWED_CHANNEL})
+    event = forwarded_event(text, original, forwarded)
+
+    assert (service.parse_event(event, None, None) is not None) is collected
+
+
+@pytest.mark.parametrize(
+    ("text", "collected"),
+    [("10/30(금) 18:00까지 제출", True), ("수요일까지 제출", False), ("21일까지 제출", False)],
+)
+def test_forwarded_notice_without_original_time_needs_a_fixed_deadline(text, collected):
+    forwarded_at = "2026-10-19T10:00:00+09:00"
+    event = forwarded_event(text, forwarded_at, forwarded_at)
+    del event["attachments"][0]["ts"]
+
+    parsed = NoticeService({ALLOWED_CHANNEL}).parse_event(event, None, None)
+
+    assert (parsed is not None) is collected
+
+
+def test_forwarded_links_are_compared_separately():
+    text = (
+        f"수요일까지 발표자료 확인\n<{FORM_LINK}>\n\n"
+        "신청서 10/30까지 제출\n<https://forms.example.test/other>"
+    )
+    event = forwarded_event(text, "2026-10-19T10:00:00+09:00", "2026-10-22T10:00:00+09:00")
+    event["attachments"][0]["text"] = text
+
+    assert NoticeService({ALLOWED_CHANNEL}).parse_event(event, None, None) is None
+
+
+def test_struck_rich_text_keeps_its_strikethrough_mark():
+    event = channel_message(
+        text="",
+        blocks=rich_text_blocks(
+            {"type": "text", "text": "마감 "},
+            {"type": "text", "text": "9월 20일 ", "style": {"strike": True}},
+            {"type": "text", "text": "9월 22일까지 "},
+            {"type": "link", "url": FORM_LINK},
+        ),
+    )
+
+    parsed = parse_notice_event(event, {ALLOWED_CHANNEL}, None)
+
+    assert parsed.text == f"마감 ~9월 20일~ 9월 22일까지 <{FORM_LINK}>"
+
+
 def test_message_text_with_a_form_link_is_kept_without_link_previews():
     text = f"9월 20일까지 제출 <{FORM_LINK}>"
     preview = {"from_url": FORM_LINK, "title": "설문", "title_link": "https://docs.example.test/x"}

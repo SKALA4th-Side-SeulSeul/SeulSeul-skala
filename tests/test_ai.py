@@ -1,5 +1,6 @@
 """AI 클라이언트와 구조화된 공지 분석을 실제 외부 API 없이 검증한다."""
 
+import itertools
 import json
 from collections.abc import Callable
 from datetime import datetime
@@ -1049,6 +1050,128 @@ def test_ordinary_notice_deadlines_are_accepted(text, evidence, deadline):
     result = analyze_notice(f"{text}\n<https://forms.gle/a>", f"2026-{deadline}:00+09:00", evidence)
 
     assert result.deadline_at.isoformat() == f"2026-{deadline}:00+09:00"
+
+
+@pytest.mark.parametrize(
+    ("text", "evidence", "deadline"),
+    [
+        # 영문 단어 뒤의 점·하이픈 날짜는 버전 번호가 아니다.
+        ("Google Form 10.21(수)까지 제출", "10.21(수)까지", "10-21T23:59"),
+        ("과제 PPT 10.21까지 제출", "10.21까지", "10-21T23:59"),
+        ("SKALA 10-21까지 제출", "10-21까지", "10-21T23:59"),
+        ("설문 Form 10.21 18:00까지 제출", "10.21 18:00까지", "10-21T18:00"),
+        ("설문 제출 Form\n10.21(수)", "10.21(수)", "10-21T23:59"),
+        ("Python 10.21까지 과제 제출", "10.21까지", "10-21T23:59"),
+        # 취소선으로 지운 옛 마감은 읽지 않는다.
+        ("제출 마감: 10/23 ~10/21~", "10/23", "10-23T23:59"),
+        ("제출 마감: ~10/21~ 10/23까지", "10/23까지", "10-23T23:59"),
+        ("제출 마감: ~10/21(수) 18:00~ 10/23(금) 18:00", "10/23(금) 18:00", "10-23T18:00"),
+        # 행사 기간이 함께 있어도 실제 마감을 버리지 않는다.
+        ("특강 10/26 ~ 10/28\n사전 설문: 10/23(금) 18:00", "10/23(금) 18:00", "10-23T18:00"),
+        ("특강 10/26 ~ 28일\n사전 설문: 10/23(금) 18:00", "10/23(금) 18:00", "10-23T18:00"),
+        ("1/2차 설문을 진행합니다. 10/21까지 제출해 주세요", "10/21까지", "10-21T23:59"),
+        (
+            "사전 설문: 10/21(수) 18:00\n멘토링 10/26 ~ 10/28",
+            "10/21(수) 18:00",
+            "10-21T18:00",
+        ),
+        ("수요조사 안내\n:calendar: 기간: 10/19 ~ 10/21", "10/19 ~ 10/21", "10-21T23:59"),
+    ],
+)
+def test_reviewed_notice_deadlines_are_accepted(text, evidence, deadline):
+    result = analyze_notice(f"{text}\n<https://forms.gle/a>", f"2026-{deadline}:00+09:00", evidence)
+
+    assert result.deadline_at.isoformat() == f"2026-{deadline}:00+09:00"
+
+
+@pytest.mark.parametrize(
+    ("text", "evidence", "deadline"),
+    [
+        # 날짜를 놓치고 게시일의 시각으로 계산하지 않는다.
+        ("설문 Form 10.21 18:00까지 제출", "18:00까지", "10-19T18:00"),
+        # 취소된 마감, 순서가 뒤바뀐 기간
+        ("제출 마감: 10/23 ~10/21~", "10/21", "10-21T23:59"),
+        ("제출 마감: 10/23~10/21~", "10/21", "10-21T23:59"),
+        ("제출 기간: 10/23 ~ 10/21", "10/21", "10-21T23:59"),
+        ("제출 기간: 2026.10.23 ~ 10.21", "10.21", "10-21T23:59"),
+        # 제출 근거가 뒤에만 있는 기간은 행사 기간일 수 있다.
+        ("[멘토링 안내]\n기간: 10/26 ~ 10/28\n신청은 링크에서", "10/28", "10-28T23:59"),
+        ("[워크숍 안내]\n기간: 10/26 ~ 28일\n신청은 링크에서", "10/26 ~ 28일", "10-28T23:59"),
+        ("[견학 안내]\n10/26부터 10/28까지\n신청은 링크에서", "10/28까지", "10-28T23:59"),
+        # 무엇의 기간인지 따로 적었거나 제출 마감이 따로 있으면 제출 기간이 아니다.
+        ("수요조사 안내\n멘토링 10/26 ~ 10/28", "10/28", "10-28T23:59"),
+        ("사전 설문: 10/21(수) 18:00\n기간: 10/26 ~ 10/28", "10/28", "10-28T23:59"),
+    ],
+)
+def test_reviewed_wrong_deadlines_are_rejected(text, evidence, deadline):
+    with pytest.raises(AiClientError):
+        analyze_notice(f"{text}\n<https://forms.gle/a>", f"2026-{deadline}:00+09:00", evidence)
+
+
+@pytest.mark.parametrize("model_year", [2026, 2027])
+@pytest.mark.parametrize(
+    ("posted_at", "text", "evidence", "month_day"),
+    [
+        (NOTICE_POSTED_AT, "제출 마감 4/21까지", "4/21까지", "04-21"),
+        (datetime(2026, 12, 24, 10, tzinfo=SEOUL), "6/20 제출 과제 재안내", "6/20", "06-20"),
+        (
+            datetime(2026, 12, 24, 10, tzinfo=SEOUL),
+            "1/2차 설문을 진행합니다. 제출해 주세요",
+            "1/2",
+            "01-02",
+        ),
+        (datetime(2026, 10, 19, 10, tzinfo=SEOUL), "제출 마감 1/3까지", "1/3까지", "01-03"),
+    ],
+)
+def test_past_dates_are_not_moved_to_next_year(posted_at, text, evidence, month_day, model_year):
+    with pytest.raises(AiClientError):
+        analyze_notice(
+            f"{text}\n<https://forms.gle/a>",
+            f"{model_year}-{month_day}T23:59:00+09:00",
+            evidence,
+            posted_at,
+        )
+
+
+@pytest.mark.parametrize(
+    "other_line",
+    [
+        "특강 10/26 ~ 10/28",
+        "멘토링 10/26 ~ 10/28",
+        "기간: 10/26 ~ 10/28",
+        "워크숍 10/26 ~ 28일",
+        "결과 발표: 10/30",
+        "기존 마감 ~10/20(화) 18:00~ 변경",
+        "1/2차 설문입니다",
+        "버전 v2.1 배포",
+        "신청은 링크에서",
+    ],
+)
+def test_deadline_survives_other_lines_in_the_notice(other_line):
+    """마감 줄의 표기와 위치를 바꿔도 다른 줄 때문에 정답을 버리지 않는다."""
+    days = ["10/21(수)", "10.21", "10-21", "10월 21일", "이번 주 수요일", "2026.10.21"]
+    times = [("", "23:59"), (" 18:00", "18:00"), (" 오후 6시", "18:00")]
+    lines = [
+        "{}까지 제출",
+        "제출 마감: {}",
+        "Google Form {}까지 제출",
+        "과제 PPT {}까지",
+        "사전 설문: {}",
+    ]
+    rejected = []
+    for day, (time, clock), line in itertools.product(days, times, lines):
+        deadline_line = line.format(day + time)
+        for text in (f"{deadline_line}\n{other_line}", f"{other_line}\n{deadline_line}"):
+            try:
+                analyze_notice(
+                    f"{text}\n<https://forms.gle/a>",
+                    f"2026-10-21T{clock}:00+09:00",
+                    deadline_line,
+                )
+            except AiClientError as error:
+                rejected.append((text, str(error)))
+
+    assert rejected == []
 
 
 @pytest.mark.parametrize("model_year", [2026, 2027])
