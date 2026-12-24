@@ -51,6 +51,21 @@ DAY_ONLY = re.compile(
 )
 DEADLINE_MARK_AFTER = re.compile(r"[^\n,.!?~]{0,20}?까지")
 DEADLINE_MARK_BEFORE = re.compile(r"(?:마감|기한)[^\n]{0,12}$")
+# '공지 후 7일', '총 20일', '3일 남음'은 달력의 날짜가 아니라 일수다.
+DAY_COUNT_BEFORE = re.compile(
+    r"(?:(?<!오)(?<!방과)후|뒤|로부터|(?<![가-힣])(?:총|약|최대|최소))\s*$"
+)
+DAY_COUNT_AFTER = re.compile(r"\s*(?:남|연장)")
+# '까지' 없는 '기한: 7일'은 날짜인지 일수인지 모른다. '마감: 21일'이나 요일·시각이 붙은 날만 읽는다.
+DAY_LABEL_BEFORE = re.compile(
+    r"마감(?:\s*(?:일|일자|일시|일정|날짜|변경))*(?:은|는|이)?\s*[:：]?\s*$"
+)
+DAY_TIME_AFTER = re.compile(r"\s*(?:오전|오후|저녁|밤|낮|정오|자정|\d{1,2}(?:\s*시(?!간)|:\d{2}))")
+# 날짜로 읽지 못해도 다른 날을 가리키는 표현. 이때는 '18시까지'를 게시일로 보지 않는다.
+DAY_MENTION = re.compile(
+    r"(?<!\d)\d{1,2}\s*일(?!\s*(?:차|간|동안|과정))|[월화수목금토일]요일|전날|주말|"
+    r"(?:하루|이틀|사흘|나흘|일주일)\s*전"
+)
 RELATIVE_DAY_OFFSETS = {
     "오늘": 0,
     "금일": 0,
@@ -181,10 +196,7 @@ def find_date_expressions(text: str) -> list[re.Match[str]]:
         # 날짜 옆의 요일은 그 날짜의 설명이므로 다른 날짜 표현이 없을 때만 읽는다.
         for pattern in (DAY_ONLY, WEEKDAY_ONLY):
             matches.extend(
-                match
-                for match in pattern.finditer(text)
-                if DEADLINE_MARK_AFTER.match(text, match.end())
-                or DEADLINE_MARK_BEFORE.search(text, 0, match.start())
+                match for match in pattern.finditer(text) if _is_deadline_day(text, match)
             )
     matches.sort(key=lambda match: (match.start(), -(match.end() - match.start())))
 
@@ -197,6 +209,30 @@ def find_date_expressions(text: str) -> list[re.Match[str]]:
             continue
         selected.append(match)
     return sorted(selected, key=lambda match: match.start())
+
+
+def mentions_day(text: str) -> bool:
+    """마감 날짜로 읽지 못한 것까지 포함해 날짜·일·요일이 적혀 있는지 확인한다."""
+    return bool(find_date_expressions(text) or DAY_MENTION.search(text))
+
+
+def _is_deadline_day(text: str, match: re.Match[str]) -> bool:
+    """월 없이 쓴 '21일', '수요일'이 마감을 가리키는지 확인한다."""
+    is_day = match.re is DAY_ONLY
+    if is_day and (
+        DAY_COUNT_BEFORE.search(text, 0, match.start()) or DAY_COUNT_AFTER.match(text, match.end())
+    ):
+        return False
+    if DEADLINE_MARK_AFTER.match(text, match.end()):
+        return True
+    if not DEADLINE_MARK_BEFORE.search(text, 0, match.start()):
+        return False
+    return bool(
+        not is_day
+        or match["weekday"]
+        or DAY_LABEL_BEFORE.search(text, 0, match.start())
+        or DAY_TIME_AFTER.match(text, match.end())
+    )
 
 
 def _is_plain_number(text: str, match: re.Match[str]) -> bool:

@@ -6,10 +6,9 @@ import re
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Any
 from zoneinfo import ZoneInfo
 
-from seulseul.ai.client import MAX_RETRY_AFTER_SECONDS, AiClientError, ChatClient
+from seulseul.ai.client import MAX_RETRY_AFTER_SECONDS, AiClientError, ChatClient, load_json_object
 from seulseul.ai.deadline import (
     deadline_days,
     expected_deadline,
@@ -17,6 +16,7 @@ from seulseul.ai.deadline import (
     has_explicit_year,
     has_time_expression,
     keep_period_end,
+    mentions_day,
     parse_time_expressions,
     remove_strikethrough,
     time_expression_count,
@@ -69,7 +69,6 @@ EVENT_CONTEXT = re.compile(
     r"행사|특강|강의|교육|수업|세미나|캠프|대회|시험|발표|진행|운영|프로젝트"
 )
 URL = re.compile(r"https?://[^\s<>|]+")
-THINKING = re.compile(r"<think>.*?</think>", re.DOTALL)
 SHARED_DEADLINE_CONTEXT = re.compile(r"(?<![가-힣])(?:공통|모든|전체|모두)(?=\s|[:：])")
 
 ANALYSIS_SYSTEM_PROMPT = """\
@@ -223,7 +222,7 @@ def _link_deadline_context(notice_text: str, notice_url: str, posted_at: datetim
     target_candidates: set[datetime] = set()
     unassigned_candidates: set[datetime] = set()
     ambiguous = False
-    has_date = bool(find_date_expressions(URL.sub("", notice_text)))
+    has_date = mentions_day(URL.sub("", notice_text))
     for paragraph in re.split(r"\n\s*\n", notice_text):
         links = {canonical for _, canonical in extract_notice_urls(paragraph)}
         if target_url in links and len(links) > 1:
@@ -302,26 +301,11 @@ def _own_link_lines(paragraph: str, target_url: str) -> str | None:
     return "\n".join(kept)
 
 
-def _load_json_object(raw_output: str) -> Any:
-    """코드 블록·추론 과정·앞뒤 설명을 붙인 응답에서도 하나뿐인 JSON 객체를 읽는다."""
-    text = THINKING.sub("", raw_output).strip()
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        start = text.find("{")
-        if start < 0:
-            raise
-        payload, end = json.JSONDecoder().raw_decode(text, start)
-        if "{" in text[end:]:
-            raise json.JSONDecodeError("JSON 객체가 여러 개입니다.", text, end) from None
-        return payload
-
-
 def parse_notice_analysis(raw_output: str, notice_text: str, posted_at: datetime) -> NoticeAnalysis:
     """AI JSON을 제품 계약에 맞게 검증한다."""
     notice_text = remove_strikethrough(notice_text)
     try:
-        payload = _load_json_object(raw_output)
+        payload = load_json_object(raw_output)
     except json.JSONDecodeError as error:
         raise AiClientError("AI 응답이 JSON 객체가 아닙니다.") from error
     if not isinstance(payload, dict):
@@ -484,7 +468,7 @@ def _source_deadline_candidates(
         lines.append(period_end)
     source_without_urls = "\n".join(lines)
     if dateless is None:
-        dateless = not find_date_expressions(source_without_urls)
+        dateless = not mentions_day(source_without_urls)
     candidates: set[datetime] = set()
     strong_candidates: set[datetime] = set()
     strong_lines = [line for line in lines if _is_strong_deadline_line(line)]
@@ -550,6 +534,7 @@ def _source_deadline_candidates(
             submission_candidates
             or SCHEDULE_CONTEXT.search(source_without_urls)
             or WORDED_DEADLINE.search(source_without_urls)
+            or any(mentions_day(line) for line in strong_lines)
         ):
             return submission_candidates
         # 마감이 없는 공지다. 하나뿐인 교육·특강 날짜를 쓴다. 발표·진행 날짜는 쓰지 않는다.

@@ -11,7 +11,12 @@ import pytest
 
 from seulseul.ai.client import AiClientError, OpenAICompatibleChatClient
 from seulseul.ai.model import NoticeAnalysis
-from seulseul.ai.service import MAX_NOTICE_INPUT_CHARS, NoticeAnalyzer, parse_notice_analysis
+from seulseul.ai.service import (
+    ANALYSIS_SYSTEM_PROMPT,
+    MAX_NOTICE_INPUT_CHARS,
+    NoticeAnalyzer,
+    parse_notice_analysis,
+)
 from seulseul.notices.repository import InMemoryNoticeRepository
 from seulseul.notices.service import NoticeService
 
@@ -123,7 +128,7 @@ def test_ollama_complete_uses_native_api_to_disable_qwen_thinking() -> None:
     assert body["options"] == {
         "temperature": 0.2,
         "top_p": 0.8,
-        "num_ctx": 2048,
+        "num_ctx": 4096,
         "num_predict": 256,
     }
 
@@ -1108,6 +1113,49 @@ def test_reviewed_wrong_deadlines_are_rejected(text, evidence, deadline):
         analyze_notice(f"{text}\n<https://forms.gle/a>", f"2026-{deadline}:00+09:00", evidence)
 
 
+@pytest.mark.parametrize(
+    ("text", "deadline"),
+    [
+        ("제출 기한: 21일(수)", "10-21T23:59"),
+        ("제출 기한 21일 18:00", "10-21T18:00"),
+        ("제출 기한은 21일까지", "10-21T23:59"),
+        ("제출 마감: 21일", "10-21T23:59"),
+        ("제출 마감일은 21일입니다", "10-21T23:59"),
+        ("2일차 과제 18시까지 제출", "10-19T18:00"),
+    ],
+)
+def test_day_without_a_month_is_read_when_it_is_marked_as_the_deadline(text, deadline):
+    expected = f"2026-{deadline}:00+09:00"
+
+    result = analyze_notice(f"{text}\n<https://forms.gle/a>", expected, text)
+
+    assert result.deadline_at.isoformat() == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "evidence", "deadline"),
+    [
+        # 달력의 7일이 아니라 일수다.
+        ("제출 기한은 공지 후 7일입니다", "공지 후 7일", "11-07T23:59"),
+        ("제출 기한: 수업 후 3일", "수업 후 3일", "11-03T23:59"),
+        ("제출 기한은 총 20일입니다", "총 20일", "10-20T23:59"),
+        ("수업 후 3일까지 제출", "수업 후 3일까지", "11-03T23:59"),
+        ("제출 마감까지 3일 남았습니다", "3일", "11-03T23:59"),
+        ("제출 마감 3일 연장합니다", "3일", "11-03T23:59"),
+        # 7일인지 7일간인지 알 수 없다.
+        ("제출 기한: 7일", "7일", "11-07T23:59"),
+        # 날짜로 읽지 못한 일·요일이 있으면 시각만 보고 오늘 마감으로 정하지 않는다.
+        ("설문 21일 18시 마감입니다", "18시", "10-19T18:00"),
+        ("설문 수요일 18시 마감입니다", "18시", "10-19T18:00"),
+        ("제출 기한: 7일\n18시까지 제출", "18시까지", "10-19T18:00"),
+        ("교육 전날 18시까지 제출", "18시까지", "10-19T18:00"),
+    ],
+)
+def test_day_counts_and_unread_days_are_not_deadlines(text, evidence, deadline):
+    with pytest.raises(AiClientError):
+        analyze_notice(f"{text}\n<https://forms.gle/a>", f"2026-{deadline}:00+09:00", evidence)
+
+
 @pytest.mark.parametrize("model_year", [2026, 2027])
 @pytest.mark.parametrize(
     ("posted_at", "text", "evidence", "month_day"),
@@ -1236,6 +1284,7 @@ def test_ambiguous_notice_deadlines_stay_rejected(text, evidence, deadline):
         ("교육 10/28(수) 14:00\n20명까지 신청 가능", "10/28(수) 14:00", "10-28T14:00"),
         ("교육 10/28(수) 14:00\n끝까지 참여해 주세요", "10/28(수) 14:00", "10-28T14:00"),
         ("교육 10/28(수) 14:00\n빠른 시일 내에 신청", "10/28(수) 14:00", "10-28T14:00"),
+        ("교육 10/28(수) 14:00\n2일 과정 신청", "10/28(수) 14:00", "10-28T14:00"),
     ],
 )
 def test_event_date_is_used_when_the_notice_has_no_deadline(text, evidence, deadline):
@@ -1259,6 +1308,8 @@ def test_event_date_is_used_when_the_notice_has_no_deadline(text, evidence, dead
         "하루 전까지 신청",
         "금주 내 제출",
         "수업 후 3일 이내 제출",
+        "제출 기한은 공지 후 7일입니다",
+        "설문은 21일 마감입니다",
     ],
 )
 def test_event_date_does_not_replace_a_written_deadline(submission):
@@ -1343,42 +1394,53 @@ def test_retry_after_connection_error_does_not_blame_the_response():
     assert client.calls[1][1] == client.calls[0][1]
 
 
-def test_ollama_context_grows_with_the_notice():
+def test_ollama_uses_two_context_sizes_for_real_prompts():
     seen = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(json.loads(request.content)["options"]["num_ctx"])
         return httpx.Response(200, json={"message": {"content": "{}"}})
 
-    client = OpenAICompatibleChatClient(
-        base_url="http://ollama.test",
-        api_key="unused",
-        model="qwen3",
-        timeout_seconds=1,
-        provider="ollama",
-        transport=httpx.MockTransport(handler),
-    )
-    for length in (100, 1_700, 5_000, MAX_NOTICE_INPUT_CHARS):
-        client.complete("지시", "가" * length)
+    client = create_client(handler, provider="ollama")
+    for length in (0, 1_700, 5_000, MAX_NOTICE_INPUT_CHARS):
+        client.complete(ANALYSIS_SYSTEM_PROMPT, "가" * length)
 
-    assert seen == [2048, 2048, 8192, 16384]
+    # num_ctx가 바뀔 때마다 Ollama가 모델을 다시 올린다.
+    assert seen == [4096, 4096, 16384, 16384]
+
+
+def length_limited_client(provider: str, content: str) -> OpenAICompatibleChatClient:
+    payload = (
+        {"message": {"content": content}, "done_reason": "length"}
+        if provider == "ollama"
+        else {"choices": [{"message": {"content": content}, "finish_reason": "length"}]}
+    )
+    return create_client(lambda request: httpx.Response(200, json=payload), provider=provider)
 
 
 @pytest.mark.parametrize("provider", ["nvidia", "ollama"])
-def test_truncated_model_output_reports_its_cause(provider):
-    payload = (
-        {"message": {"content": '{"title": "'}, "done_reason": "length"}
-        if provider == "ollama"
-        else {"choices": [{"message": {"content": '{"title": "'}, "finish_reason": "length"}]}
-    )
-    client = OpenAICompatibleChatClient(
-        base_url="http://ai.test/v1",
-        api_key="unused",
-        model="model",
-        timeout_seconds=1,
-        provider=provider,
-        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=payload)),
+@pytest.mark.parametrize(
+    "content",
+    [
+        "",
+        '{"title": "',
+        # 추론이 끝나기 전에 잘렸으면 그 안의 JSON은 초안이다.
+        "<think>\n초안 " + '{"title": "초안"}',
+        '{"title": "제목"}\n다른 예: {"title": "',
+    ],
+)
+def test_truncated_model_output_reports_its_cause(provider, content):
+    with pytest.raises(AiClientError, match="길이 제한"):
+        length_limited_client(provider, content).complete("지시", "공지")
+
+
+@pytest.mark.parametrize("provider", ["nvidia", "ollama"])
+@pytest.mark.parametrize("tail", ["", "\n\n", "\n```\n이 공지의 마감은"])
+def test_complete_json_is_used_even_when_the_response_hit_the_length_limit(provider, tail):
+    client = length_limited_client(provider, analysis_json() + tail)
+
+    result = NoticeAnalyzer(client, sleeper=lambda seconds: None).analyze(
+        "9월 20일까지 제출", "https://forms.gle/a", POSTED_AT
     )
 
-    with pytest.raises(AiClientError, match="길이 제한"):
-        client.complete("지시", "공지")
+    assert result.title == "과제 제출"
