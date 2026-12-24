@@ -14,7 +14,9 @@ import httpx
 ANALYSIS_TEMPERATURE = 0.2
 ANALYSIS_TOP_P = 0.8
 MAX_RESPONSE_TOKENS = 512
-OLLAMA_CONTEXT_TOKENS = 2048
+# 분석 지시와 긴 공지를 합치면 2048을 넘는다. 넘친 앞부분은 오류 없이 잘리므로 입력에 맞춰 늘린다.
+OLLAMA_CONTEXT_TOKENS = (2048, 4096, 8192, 16384)
+OLLAMA_CONTEXT_MARGIN_TOKENS = 64
 OLLAMA_MAX_RESPONSE_TOKENS = 256
 OLLAMA_KEEP_ALIVE = "5m"
 OLLAMA_OUTPUT_SCHEMA = {
@@ -93,7 +95,7 @@ class OpenAICompatibleChatClient:
                 "options": {
                     "temperature": ANALYSIS_TEMPERATURE,
                     "top_p": ANALYSIS_TOP_P,
-                    "num_ctx": OLLAMA_CONTEXT_TOKENS,
+                    "num_ctx": _ollama_context_tokens(system_prompt, user_prompt),
                     "num_predict": OLLAMA_MAX_RESPONSE_TOKENS,
                 },
                 "stream": False,
@@ -151,8 +153,10 @@ class OpenAICompatibleChatClient:
             response_payload = response.json()
             if self._provider == "ollama":
                 content = response_payload["message"]["content"]
+                finish_reason = response_payload.get("done_reason")
             else:
                 content = response_payload["choices"][0]["message"]["content"]
+                finish_reason = response_payload["choices"][0].get("finish_reason")
         except (ValueError, KeyError, IndexError, TypeError) as error:
             if self._provider == "ollama":
                 message = "AI 응답이 Ollama chat 형식이 아닙니다."
@@ -162,10 +166,28 @@ class OpenAICompatibleChatClient:
 
         if not isinstance(content, str):
             raise AiClientError(f"AI 응답에 텍스트 내용이 없습니다. 모델: {self._model}")
+        if finish_reason == "length":
+            raise AiClientError(
+                "AI 응답이 길이 제한으로 잘렸습니다. 제목과 요약을 더 짧게 작성해야 합니다. "
+                f"모델: {self._model}"
+            )
         return content
 
     def close(self) -> None:
         self._http_client.close()
+
+
+def _ollama_context_tokens(system_prompt: str, user_prompt: str) -> int:
+    """한글 한 글자를 최대 한 토큰으로 보고 입력과 응답이 들어가는 가장 작은 문맥을 고른다."""
+    required = (
+        len(system_prompt)
+        + len(user_prompt)
+        + OLLAMA_MAX_RESPONSE_TOKENS
+        + OLLAMA_CONTEXT_MARGIN_TOKENS
+    )
+    return next(
+        (size for size in OLLAMA_CONTEXT_TOKENS if size >= required), OLLAMA_CONTEXT_TOKENS[-1]
+    )
 
 
 def _ollama_native_base_url(base_url: str) -> str:

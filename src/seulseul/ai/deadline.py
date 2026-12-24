@@ -9,10 +9,22 @@ from zoneinfo import ZoneInfo
 from seulseul.ai.client import AiClientError
 
 SEOUL = ZoneInfo("Asia/Seoul")
-DATE = re.compile(
-    r"(?<!\d)(?:(?P<year>\d{4})\s*(?:년\s*|[-/.]))?"
-    r"(?P<month>\d{1,2})\s*(?:월\s*|[-/.])(?P<day>\d{1,2})(?:\s*일)?(?!\d)"
+# 연도가 있으면 '2026. 10. 21.'처럼 구분자 뒤를 띄운 표기와 두 자리 연도(26.10.21)도 읽는다.
+YEAR_DATE = re.compile(
+    r"(?<!\d)(?<!\d\.)(?P<year>\d{4}|2[5-9]|3\d)\s*(?:년|[-/.])\s*"
+    r"(?P<month>0?[1-9]|1[0-2])\s*(?:월|[-/.])\s*(?P<day>\d{1,2})(?:\s*일)?(?!\d)"
 )
+DATE = re.compile(
+    r"(?<!\d)(?<!\d\.)(?P<month>0?[1-9]|1[0-2])\s*(?P<separator>월\s*|[-/.])"
+    r"(?P<day>\d{1,2})(?:\s*일)?(?!\d)(?!\.\d)"
+)
+# '3-4반', '1.5배', 'Python 3.11'처럼 날짜와 모양만 같은 숫자를 가려낸다.
+QUANTITY_SUFFIX = re.compile(
+    r"반(?!드시)|교시|명|배|회(?!의)|주|장(?!소)|쪽|페이지|층|호|조|단계|시간|분|초|"
+    r"개(?!강)|점(?!심)|%|강(?!의)|챕터|버전|간|\s*(?:일\s*)?(?:정도|내외|동안)"
+)
+VERSION_PREFIX = re.compile(r"(?P<word>[A-Za-z]+)\s*$")
+DEADLINE_WORDS = frozenset({"due", "by", "until", "till", "deadline", "date", "on"})
 RELATIVE_MONTH_DATE = re.compile(r"(?P<scope>이번|다음)\s*달\s*(?P<day>\d{1,2})\s*일?")
 MONTH_END_DATE = re.compile(
     r"(?:(?:(?P<year>\d{4})\s*년\s*)?(?P<month>\d{1,2})\s*월\s*"
@@ -26,6 +38,14 @@ RELATIVE = re.compile(
     r"(?:(?:이번|다음)\s*주|금주|차주)\s*[월화수목금토일]요일|"
     r"오늘|금일|당일|내일|명일|익일|모레|글피|다음\s*날"
 )
+# 월·연도 없이 요일이나 날짜만 쓴 표현. 다른 날짜 표현이 없고 마감 표시가 붙었을 때만 쓴다.
+WEEKDAY_ONLY = re.compile(r"(?<![가-힣])(?P<weekday>[월화수목금토일])요일")
+DAY_ONLY = re.compile(
+    r"(?<![\d/.\-])(?P<day>\d{1,2})\s*일(?![가-힣]*\s*(?:뒤|후|전|간|차|동안|이내))"
+    r"(?:\s*\(?(?P<weekday>[월화수목금토일])(?:요일|\)))?"
+)
+DEADLINE_MARK_AFTER = re.compile(r"[^\n,.!?~]{0,20}?까지")
+DEADLINE_MARK_BEFORE = re.compile(r"(?:마감|기한)[^\n]{0,12}$")
 RELATIVE_DAY_OFFSETS = {
     "오늘": 0,
     "금일": 0,
@@ -78,23 +98,47 @@ KOREAN_CLOCK = re.compile(
 )
 NUMERIC_COLON_CLOCK = re.compile(
     rf"(?<![\d가-힣])(?:(?P<period>{_KOREAN_PERIOD})\s*)?"
-    r"(?P<hour>\d{1,2})\s*:\s*(?P<minute>\d{1,2})"
+    r"(?P<hour>\d{1,2})\s*:\s*(?P<minute>\d{2})"
     r"(?:\s*:\s*(?P<second>\d{1,2}))?(?!\d)",
     re.IGNORECASE,
 )
 AMPM_CLOCK = re.compile(
     rf"(?<![\d가-힣])(?P<hour>\d{{1,2}})"
-    r"(?:\s*:\s*(?P<minute>\d{1,2})(?:\s*:\s*(?P<second>\d{1,2}))?)?"
+    r"(?:\s*:\s*(?P<minute>\d{2})(?:\s*:\s*(?P<second>\d{1,2}))?)?"
     rf"\s*(?P<period>{_LATIN_PERIOD})(?![A-Za-z])",
     re.IGNORECASE,
 )
 SYMBOLIC_CLOCK = re.compile(r"정오|자정")
+# '2시간', '편한 시간'은 시각이 아니다. '1시간 뒤'처럼 기준이 필요한 시각은 해석하지 않고 거절한다.
 TIME_HINT = re.compile(
     rf"(?:{_KOREAN_PERIOD}|정오|자정|"
-    rf"(?<!\d)\d{{1,2}}\s*(?:{_LATIN_PERIOD})|"
-    r"(?<!\d)\d{1,2}\s*:\s*\d{1,2}(?:\s*:\s*\d{1,2})?|"
-    rf"(?<!\d){_HOUR_TOKEN}\s*시|\d{{1,3}}\s*분|\d{{1,3}}\s*초)",
+    rf"(?<!\d)\d{{1,2}}\s*(?:{_LATIN_PERIOD})(?![A-Za-z])|"
+    r"(?<!\d)\d{1,2}\s*:\s*\d{2}(?:\s*:\s*\d{1,2})?|"
+    r"(?<!\d)\d{1,2}\s*시(?!간|작|점|행)|"
+    rf"(?<![\d가-힣])(?:{'|'.join(KOREAN_HOURS)})\s*시(?!간|작|점|행|기|즌|스)|"
+    rf"{_HOUR_TOKEN}\s*시간\s*(?:뒤|후|전|이내|안|내)|"
+    r"\d{1,3}\s*분|\d{1,3}\s*초)",
     re.IGNORECASE,
+)
+_AMOUNT = r"(?:약\s*)?(?<!\d)\d{1,3}\s*(?:[~∼〜-]\s*\d{1,3}\s*)?(?:시간|분|초)"
+# 소요 시간은 마감 시각이 아니다. '10분 이내로 제출'은 상대 시각이므로 지우지 않는다.
+DURATION = re.compile(
+    rf"소요\s*(?:시간|예정)?\s*[:：]?\s*{_AMOUNT}|"
+    rf"{_AMOUNT}\s*(?:(?:정도|내외|가량|이내)\s*)?(?:소요|걸리|걸립|걸려|분량|짜리)|"
+    rf"{_AMOUNT}\s*(?:정도|내외|가량|이면|만)(?!\s*(?:뒤|후|전))"
+)
+_CLOCK = (
+    rf"(?:(?:{_KOREAN_PERIOD})\s*)?\d{{1,2}}\s*"
+    r"(?::\s*\d{2}|시(?:\s*반|\s*\d{1,2}\s*분)?)"
+)
+_WEEKDAY = r"\(?\s*[월화수목금토일](?:요일)?\s*\)?"
+# 기간의 시작 날짜와 끝 날짜 사이. 시작 쪽 요일·시각과 연결 기호 외의 말이 있으면 기간이 아니다.
+PERIOD_LINK = re.compile(
+    rf"[\s.*_]*(?:{_WEEKDAY})?[\s.,*_]*(?:{_CLOCK})?[\s*_]*"
+    r"(?:부터\s*[~∼〜～–—-]?|[~∼〜～–—-])[\s*_']*"
+)
+PERIOD_END_DAY = re.compile(
+    r"(?P<day>\d{1,2})(?:\s*일(?!\s*(?:간|차|동안))|(?=\s*\([월화수목금토일]\)))"
 )
 END_OF_DAY_MIDNIGHT = re.compile(
     r"자정\s*까지|"
@@ -119,8 +163,19 @@ class ParsedTime:
 def find_date_expressions(text: str) -> list[re.Match[str]]:
     """지원하는 날짜 표현을 겹치지 않게 찾아 원문 순서로 반환한다."""
     matches: list[re.Match[str]] = []
-    for pattern in (DATE, RELATIVE_MONTH_DATE, MONTH_END_DATE, RELATIVE):
-        matches.extend(pattern.finditer(text))
+    for pattern in (YEAR_DATE, DATE, RELATIVE_MONTH_DATE, MONTH_END_DATE, RELATIVE):
+        matches.extend(
+            match for match in pattern.finditer(text) if not _is_plain_number(text, match)
+        )
+    if not matches:
+        # 날짜 옆의 요일은 그 날짜의 설명이므로 다른 날짜 표현이 없을 때만 읽는다.
+        for pattern in (DAY_ONLY, WEEKDAY_ONLY):
+            matches.extend(
+                match
+                for match in pattern.finditer(text)
+                if DEADLINE_MARK_AFTER.match(text, match.end())
+                or DEADLINE_MARK_BEFORE.search(text, 0, match.start())
+            )
     matches.sort(key=lambda match: (match.start(), -(match.end() - match.start())))
 
     selected: list[re.Match[str]] = []
@@ -134,16 +189,72 @@ def find_date_expressions(text: str) -> list[re.Match[str]]:
     return sorted(selected, key=lambda match: match.start())
 
 
+def _is_plain_number(text: str, match: re.Match[str]) -> bool:
+    if match.re is not DATE:
+        return False
+    if QUANTITY_SUFFIX.match(text, match.end()):
+        return True
+    if match["separator"] not in {"-", "."}:
+        return False
+    prefix = VERSION_PREFIX.search(text, 0, match.start())
+    return prefix is not None and prefix["word"].lower() not in DEADLINE_WORDS
+
+
+def keep_period_end(text: str) -> str:
+    """'10/19 ~ 10/21'에서 시작 쪽을 지우고 끝나는 날짜만 남긴다. 줄을 넘는 기간은 다루지 않는다."""
+    return "\n".join(_keep_line_period_end(line) for line in text.splitlines())
+
+
+def _keep_line_period_end(line: str) -> str:
+    dates = find_date_expressions(line)
+    for index, start in enumerate(dates):
+        link = PERIOD_LINK.match(line, start.end())
+        if link is None:
+            continue
+        if index + 1 < len(dates) and dates[index + 1].start() == link.end():
+            return _keep_line_period_end(line[: start.start()] + line[link.end() :])
+        # '10월 19일 ~ 21일'의 끝은 시작과 같은 달이다. 앞선 날짜면 다음 달인지 알 수 없다.
+        end = PERIOD_END_DAY.match(line, link.end())
+        if (
+            end is not None
+            and start.re in {YEAR_DATE, DATE}
+            and int(end["day"]) >= int(start["day"])
+        ):
+            year = start.groupdict().get("year")
+            end_date = f"{start['month']}/{end['day']}"
+            if year:
+                end_date = f"{year}-{start['month']}-{end['day']}"
+            return line[: start.start()] + end_date + line[end.end() :]
+    return line
+
+
 def has_explicit_year(text: str) -> bool:
-    """날짜 표현 중 네 자리 연도가 명시되어 있는지 확인한다."""
+    """날짜 표현 중 연도가 명시되어 있는지 확인한다."""
     return any(
-        match.re in {DATE, MONTH_END_DATE} and bool(match.groupdict().get("year"))
+        match.re in {YEAR_DATE, MONTH_END_DATE} and bool(match.groupdict().get("year"))
         for match in find_date_expressions(text)
     )
 
 
+def deadline_days(text: str, posted_at: datetime) -> set[date]:
+    """날짜 표현이 가리키는 서로 다른 날짜. '오늘(10/19)'처럼 겹쳐 쓴 표현은 하루로 센다."""
+    posted_day = posted_at.astimezone(SEOUL).date()
+    try:
+        return {_resolve_date_match(match, posted_day) for match in find_date_expressions(text)}
+    except (ValueError, OverflowError) as error:
+        raise AiClientError("원문의 마감 날짜가 유효하지 않습니다.") from error
+
+
+def depends_on_posted_date(text: str) -> bool:
+    """게시일을 알아야 날짜가 정해지는 원문인지 확인한다."""
+    dates = find_date_expressions(text)
+    return not dates or any(match.re not in {YEAR_DATE, DATE} for match in dates)
+
+
 def parse_time_expressions(text: str) -> list[ParsedTime]:
-    """지원 가능한 시각을 찾고, 시각처럼 보이지만 해석하지 못한 표현은 거절한다."""
+    """서로 다른 시각을 찾고, 시각처럼 보이지만 해석하지 못한 표현은 거절한다."""
+    # 위치를 유지하려고 소요 시간을 같은 길이의 공백으로 바꾼다.
+    text = DURATION.sub(lambda match: " " * len(match[0]), text)
     candidates: list[ParsedTime] = []
     for match in KOREAN_CLOCK.finditer(text):
         candidates.append(_parsed_korean_clock(match))
@@ -171,7 +282,11 @@ def parse_time_expressions(text: str) -> list[ParsedTime]:
             raise AiClientError(
                 "원문의 마감 시각을 해석할 수 없습니다. 지원 형식으로 명시해 주세요."
             )
-    return selected
+    # '18:00(오후 6시)'처럼 같은 시각을 겹쳐 쓴 표현은 하나로 센다.
+    distinct = {
+        (time.hour, time.minute, time.second, time.day_offset): time for time in reversed(selected)
+    }
+    return sorted(distinct.values(), key=lambda time: time.start)
 
 
 def time_expression_count(text: str) -> int:
@@ -192,13 +307,8 @@ def has_time_expression(text: str) -> bool:
 
 def expected_deadline(evidence: str, posted_at: datetime) -> datetime:
     """지원하는 날짜·상대 날짜·시각 표현을 한국 시간 기준으로 계산한다."""
-    posted = posted_at.astimezone(SEOUL)
-    days: set[date] = set()
-    try:
-        for match in find_date_expressions(evidence):
-            days.add(_resolve_date_match(match, posted.date()))
-    except (ValueError, OverflowError) as error:
-        raise AiClientError("원문의 마감 날짜가 유효하지 않습니다.") from error
+    evidence = keep_period_end(evidence)
+    days = deadline_days(evidence, posted_at)
     if len(days) != 1:
         raise AiClientError(
             "마감 표현에서 날짜 하나를 확정할 수 없습니다. 명시적인 날짜가 필요합니다."
@@ -241,9 +351,29 @@ def expected_deadline(evidence: str, posted_at: datetime) -> datetime:
 
 
 def _resolve_date_match(match: re.Match[str], posted_day: date) -> date:
+    if match.re is YEAR_DATE:
+        year = int(match["year"])
+        return date(year + 2000 if year < 100 else year, int(match["month"]), int(match["day"]))
+
     if match.re is DATE:
-        year = int(match.group("year") or posted_day.year)
-        return date(year, int(match.group("month")), int(match.group("day")))
+        month = int(match["month"])
+        return date(_yearless_year(month, posted_day), month, int(match["day"]))
+
+    if match.re is DAY_ONLY:
+        day = int(match["day"])
+        year, month = _shift_month(
+            posted_day.year, posted_day.month, 0 if day >= posted_day.day else 1
+        )
+        resolved = date(year, month, day)
+        if match["weekday"] and "월화수목금토일"[resolved.weekday()] != match["weekday"]:
+            raise AiClientError("원문의 날짜와 요일이 서로 다릅니다.")
+        return resolved
+
+    if match.re is WEEKDAY_ONLY:
+        offset = ("월화수목금토일".index(match["weekday"]) - posted_day.weekday()) % 7
+        if offset == 0:
+            raise AiClientError("게시일과 같은 요일이라 오늘인지 다음 주인지 확정할 수 없습니다.")
+        return posted_day + timedelta(days=offset)
 
     if match.re is RELATIVE_MONTH_DATE:
         scope = match.group("scope")
@@ -253,8 +383,8 @@ def _resolve_date_match(match: re.Match[str], posted_day: date) -> date:
     if match.re is MONTH_END_DATE:
         text = re.sub(r"\s+", "", match[0])
         if match.groupdict().get("month"):
-            year = int(match.group("year") or posted_day.year)
             month = int(match.group("month"))
+            year = int(match.group("year") or _yearless_year(month, posted_day))
         elif text.startswith("다음달"):
             year, month = _shift_month(posted_day.year, posted_day.month, 1)
         else:
@@ -282,6 +412,11 @@ def _resolve_date_match(match: re.Match[str], posted_day: date) -> date:
             offset += 7
         return posted_day + timedelta(days=offset)
     raise AiClientError("원문의 상대 날짜를 해석할 수 없습니다.")
+
+
+def _yearless_year(month: int, posted_day: date) -> int:
+    """연도 없는 날짜는 게시 연도로 보되, 반년 넘게 지난 달이면 다음 해로 본다(12월 공지의 1/3)."""
+    return posted_day.year + (posted_day.month - month >= 6)
 
 
 def _shift_month(year: int, month: int, offset: int) -> tuple[int, int]:
