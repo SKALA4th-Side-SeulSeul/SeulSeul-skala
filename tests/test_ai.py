@@ -1208,9 +1208,9 @@ def test_year_end_notice_uses_next_year_for_early_months(evidence, model_year):
         ("오전 9시까지 제출", "오전 9시까지", "10-19T09:00"),
         ("한 시간 이내로 제출", "한 시간 이내로", "10-19T11:00"),
         ("10/21 수업 10분 전까지 제출", "10/21 수업 10분 전까지", "10-21T23:59"),
-        # 제출 안내에 마감이 없으면 행사 날짜로 대신하지 않는다.
-        ("교육 일시: 10/28(수) 14:00\n설문 제출은 링크에서", "10/28(수) 14:00", "10-28T14:00"),
+        # 발표 날짜는 제출 마감이 아니다.
         ("결과 발표는 10/30\n설문 제출은 링크에서", "10/30", "10-30T23:59"),
+        ("결과 발표: 10/30\n20명까지 신청 가능", "10/30", "10-30T23:59"),
         # 마감이 아닌 요일·시각
         ("수요일 수업 안내\n설문 제출", "수요일", "10-21T23:59"),
         ("14:00 특강 안내\n설문 제출", "14:00", "10-19T14:00"),
@@ -1219,6 +1219,53 @@ def test_year_end_notice_uses_next_year_for_early_months(evidence, model_year):
 def test_ambiguous_notice_deadlines_stay_rejected(text, evidence, deadline):
     with pytest.raises(AiClientError):
         analyze_notice(f"{text}\n<https://forms.gle/a>", f"2026-{deadline}:00+09:00", evidence)
+
+
+@pytest.mark.parametrize(
+    ("text", "evidence", "deadline"),
+    [
+        ("교육 일시: 10/28(수) 14:00\n설문 제출은 링크에서", "10/28(수) 14:00", "10-28T14:00"),
+        ("특강 10/28(수) 14:00\n아래 링크로 신청해 주세요", "10/28(수) 14:00", "10-28T14:00"),
+        (
+            "특강 안내\n일시: 10/28(수) 14:00\n설문에 참여해 주세요",
+            "10/28(수) 14:00",
+            "10-28T14:00",
+        ),
+        ("강의 10/28(수)\n링크를 확인해 주세요", "10/28(수)", "10-28T23:59"),
+        # '까지'가 있어도 인원과 '끝까지'는 마감이 아니다.
+        ("교육 10/28(수) 14:00\n20명까지 신청 가능", "10/28(수) 14:00", "10-28T14:00"),
+        ("교육 10/28(수) 14:00\n끝까지 참여해 주세요", "10/28(수) 14:00", "10-28T14:00"),
+        ("교육 10/28(수) 14:00\n빠른 시일 내에 신청", "10/28(수) 14:00", "10-28T14:00"),
+    ],
+)
+def test_event_date_is_used_when_the_notice_has_no_deadline(text, evidence, deadline):
+    expected = f"2026-{deadline}:00+09:00"
+
+    result = analyze_notice(f"{text}\n<https://forms.gle/a>", expected, evidence)
+
+    assert result.deadline_at.isoformat() == expected
+
+
+@pytest.mark.parametrize(
+    "submission",
+    [
+        "설문 제출: 10/21(수) 18:00",
+        "10/21(수) 18:00까지 신청",
+        # 날짜로 계산하지 못해도 마감이 따로 적힌 공지다.
+        "이번 주까지 신청해 주세요",
+        "이번 주 중으로 신청해 주세요",
+        "교육 전날까지 신청",
+        "3일 전까지 신청",
+        "하루 전까지 신청",
+        "금주 내 제출",
+        "수업 후 3일 이내 제출",
+    ],
+)
+def test_event_date_does_not_replace_a_written_deadline(submission):
+    text = f"교육 일시: 10/28(수) 14:00\n{submission}\n<https://forms.gle/a>"
+
+    with pytest.raises(AiClientError):
+        analyze_notice(text, "2026-10-28T14:00:00+09:00", "10/28(수) 14:00")
 
 
 @pytest.mark.parametrize(

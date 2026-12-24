@@ -48,6 +48,11 @@ SUBMISSION_START = re.compile(r"시작(?!\s*전)|개시|부터")
 # 일정 단어가 섞여도 '…까지 제출'이면 마감이다. '…까지 진행'은 행사 기간이다.
 DEADLINE_END = re.compile(r"까지(?!\s*(?:진행|운영|이어|계속))")
 SUBMISSION_ACTION = re.compile(r"제출|신청|접수|등록|응답|작성|회신|예약|업로드")
+# '이번 주까지', '3일 이내'처럼 날짜로 계산하지 못하는 마감. '20명까지', '끝까지'는 마감이 아니다.
+WORDED_DEADLINE = re.compile(
+    r"(?:[주달월말초날일]|(?:일|주|하루|이틀|사흘|나흘)\s*전)\s*까지"
+    r"|(?:주|(?<!시)일|시간)\s*(?:이내|안에|안으로|(?:내|중)(?:에|로|으로)?(?![가-힣]))"
+)
 OPEN_PERIOD = re.compile(r"(?:^|[\s:：(\[*])[~∼〜～]\s*\d")
 # 기간 표현은 제출·신청 기간일 때만 끝 날짜를 마감으로 본다.
 SUBMISSION_PERIOD = re.compile(
@@ -538,9 +543,17 @@ def _source_deadline_candidates(
         return strong_candidates
     if strong_lines:
         # '아래 링크로 제출해 주세요'에는 날짜가 없다. 다른 줄의 날짜를 쓰되 행사 날짜는 제외한다.
-        return _undated_submission_candidates(
+        submission_candidates = _undated_submission_candidates(
             [line for line in lines if line not in other_periods], posted_at
         )
+        if (
+            submission_candidates
+            or SCHEDULE_CONTEXT.search(source_without_urls)
+            or WORDED_DEADLINE.search(source_without_urls)
+        ):
+            return submission_candidates
+        # 마감이 없는 공지다. 하나뿐인 교육·특강 날짜를 쓴다. 발표·진행 날짜는 쓰지 않는다.
+        return strong_candidates
     return candidates
 
 
