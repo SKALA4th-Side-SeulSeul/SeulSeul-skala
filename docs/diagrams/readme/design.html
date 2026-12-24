@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>README 그림 원본</title>
+<style>
+@font-face{font-family:P;font-weight:500;src:local("Pretendard Medium"),local("Pretendard-Medium")}
+@font-face{font-family:P;font-weight:600;src:local("Pretendard SemiBold"),local("Pretendard-SemiBold")}
+@font-face{font-family:P;font-weight:700;src:local("Pretendard Bold"),local("Pretendard-Bold")}
+@font-face{font-family:P;font-weight:800;src:local("Pretendard ExtraBold"),local("Pretendard-ExtraBold")}
+:root{--canvas:#eaf0ff;--card:#fff;--ink:#0f1d45;--sub:#53618a;--line:#7f95cf;--blue:#1257e0;--on:#fff;--soft:#dbe6ff;--cream:#fff6a0;--creamink:#0f1d45;--creamsub:#5c5520;--hot:#d2490a;--hair:#e3e9f8;--link:#1257e0;--btn:#c5cee4;--barc:#9db9fb}
+.dark{--canvas:#141d38;--card:#202c50;--ink:#f3f6ff;--sub:#b1bddf;--line:#7488c2;--blue:#2a69ee;--soft:#2c3c6c;--hot:#ff8a4a;--hair:#33416c;--link:#8db2ff;--btn:#51618f;--barc:#6f8fdc}
+*{box-sizing:border-box;margin:0}
+body{font:500 15px/1.5 P,Pretendard,sans-serif;color:var(--ink);letter-spacing:-.01em;word-break:keep-all;background:transparent;width:960px}
+.art{position:relative;width:960px;border-radius:28px;background:var(--canvas);overflow:hidden;margin-bottom:30px}
+.art>svg.w{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+b,h3{font-weight:700}h3{font-size:19px;line-height:1.3;letter-spacing:-.02em}
+.card{background:var(--card);border-radius:18px;padding:18px;position:relative}
+.sub{color:var(--sub)}
+/* 머리 그림 */
+#hero{background:#1257e0;height:420px;color:#fff}
+#hero img{position:absolute;right:34px;bottom:0;height:392px}
+#hero .t{position:absolute;left:64px;top:82px}
+#hero h1{font-size:104px;font-weight:800;line-height:1;letter-spacing:-.05em;color:#fff8ab}
+#hero p{font-size:33px;font-weight:700;line-height:1.35;letter-spacing:-.025em;margin-top:30px}
+#hero small{display:block;font-size:19px;font-weight:500;margin-top:16px;color:#dfe9ff}
+/* 기술 */
+.dark .ico[data-i=slack]{background:#74307e!important}.dark .ico[data-i=ngrok]{background:#45437a!important}
+#stack{padding:24px 24px;display:grid;grid-template-columns:repeat(5,1fr);gap:14px}
+#stack .card{padding:20px 14px 18px 18px}#stack .ico{width:54px;height:54px;border-radius:15px}#stack .ico svg{width:31px;height:31px}
+#stack h3{margin:14px 0 3px;white-space:nowrap}#stack .sub{font-size:14.5px;line-height:1.42}
+/* DM */
+#dm{padding:40px;display:grid;grid-template-columns:1fr 344px;gap:28px}
+#dm>div{display:flex;flex-direction:column}#dm .msg{align-content:start}#dm>div:first-child .msg{flex:1}
+#dm h2{font-size:25px;font-weight:800;letter-spacing:-.03em;line-height:1.3;margin-bottom:18px}
+.msg{display:grid;grid-template-columns:44px 1fr;gap:12px}
+.msg>img{width:44px;height:44px;border-radius:11px}
+.who{font-size:16px;font-weight:700;line-height:1.2;margin-bottom:8px}.who i{font-style:normal;font-size:11px;font-weight:600;background:var(--soft);color:var(--sub);border-radius:4px;padding:2px 5px;margin:0 6px;vertical-align:1px}.who span{font-size:13px;font-weight:500;color:var(--sub)}
+.li{display:grid;grid-template-columns:1fr auto;align-items:center;gap:12px;padding:13px 0;border-top:1px solid var(--hair)}
+.li b{font-size:16px;color:var(--link)}.li em{font-style:normal;margin-right:7px}.li div div{font-size:13.5px;color:var(--sub);margin-top:2px}
+.bt{border:1.5px solid var(--btn);border-radius:9px;font-size:14px;font-weight:700;padding:6px 13px;white-space:nowrap;display:inline-block}
+/* 흐름 */
+#flow{padding:40px 32px 36px}
+.steps{display:grid;grid-template-columns:repeat(5,1fr);gap:26px}
+.steps .card{padding:18px 14px 16px;height:226px;display:flex;flex-direction:column}
+.steps h3{margin-bottom:4px}.steps .sub{font-size:14px;line-height:1.45}
+.mini{margin-top:auto;border-radius:12px;background:var(--canvas);padding:0 11px;font-size:13.5px;line-height:1.45;height:84px;display:flex;flex-direction:column;justify-content:center}
+.mini b{display:block}.mini s{text-decoration:none;color:var(--link);font-weight:600}
+.cream{background:var(--cream)!important;color:var(--creamink)}.cream .sub{color:var(--creamsub)}.cream .mini{background:#fff;color:#0f1d45}
+.solid{background:var(--blue)!important;color:#fff}.solid .sub{color:#e0eaff}.solid .mini{background:#fff;color:#0f1d45}
+.kv{display:flex;justify-content:space-between;gap:6px}.kv span{opacity:.72}
+.fix{display:grid;grid-template-columns:1fr 1fr;gap:26px;margin:58px 0 0 95px;width:706px}
+.fix .card{padding:16px 20px}
+/* 구성 */
+#arch{height:588px}
+#arch .card,#arch .vm{position:absolute}
+.vm{background:var(--soft);border-radius:24px}
+.ico{display:inline-grid;place-items:center;width:44px;height:44px;border-radius:12px;color:#fff}.ico svg{width:25px;height:25px;fill:currentColor}
+.pills{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:16px}.pills span{background:rgba(255,255,255,.17);border-radius:9px;padding:8px 0;font-size:14.5px;font-weight:600;text-align:center}
+.row{display:flex;gap:13px;align-items:center}.row .sub{font-size:14px;line-height:1.4}
+.lab{position:absolute;font-size:14px;font-weight:700;color:var(--ink);transform:translate(-50%,-100%);white-space:nowrap;text-align:center;line-height:1.3}
+/* 과정 */
+#process{padding:40px 36px 36px}
+.nums{display:flex;gap:64px;margin:0 6px 36px}.nums div{font-size:16px;font-weight:600;color:var(--sub)}.nums strong{display:block;font-size:60px;font-weight:800;line-height:1.05;letter-spacing:-.045em;color:var(--ink)}
+.perch{position:absolute;right:62px;top:29px;height:142px}
+#process{height:592px}
+#process .sheet{position:absolute;left:28px;right:28px;top:162px;height:402px;border-radius:20px}
+.wk{position:absolute;top:202px;height:348px;background:var(--canvas);opacity:.6;border-radius:8px}
+.ax{position:absolute;top:174px;font-size:13.5px;font-weight:600;color:var(--sub)}
+.gp,.gn,.gd{position:absolute;height:36px;line-height:36px;white-space:nowrap}
+.gp{left:52px;font-size:15px;font-weight:800;color:var(--link)}.gn{left:104px;font-size:16px;font-weight:700}
+.gd{font-size:13.5px;font-weight:600;color:var(--sub)}
+.bar{position:absolute;height:24px;border-radius:8px;background:var(--barc)}.bar.k{background:var(--blue)}
+.sep{position:absolute;left:52px;right:52px;height:1px;background:var(--hair)}
+.solid .d{color:#fff8ab}
+/* 데이터 */
+#data{height:562px}
+#data .tb{position:absolute;width:262px;background:var(--card);border-radius:18px;overflow:hidden}
+.tb header{background:var(--soft);padding:13px 18px 12px}.tb header b{font-size:17px;display:block;line-height:1.3}.tb header span{font-size:13.5px;color:var(--sub)}
+.tb ul{list-style:none;padding:11px 18px 14px;font-size:14.5px;line-height:1.72}
+.tb li{display:flex;justify-content:space-between;gap:8px}.tb .u{font-size:13px;font-weight:700;color:var(--hot);border-bottom:1px solid var(--hair);padding-bottom:6px;margin-bottom:6px}
+.tb.key header{background:var(--blue);color:#fff}.tb.key header span{color:#e0eaff}
+#data .say{position:absolute;left:349px;top:366px;width:262px}
+#data .say h3{margin-bottom:8px}
+</style></head><body>
+<div class="art" id="hero"><div class="t"><h1>슬슬</h1><p>Slack 공지를<br>내 할 일로 바꿔 줍니다</p><small>제출 링크와 마감일을 찾아 개인 DM에 정리하는 봇</small></div><img src="parts/bird.png" alt=""></div>
+
+<div class="art" id="stack"><div class="card"><span class="ico" style="background:#3776ab" data-i="python"></span><h3>Python 3.11</h3><div class="sub">봇 전체를<br>작성한 언어</div></div><div class="card"><span class="ico" style="background:#4a154b" data-i="slack"></span><h3>Slack</h3><div class="sub">Socket Mode로<br>이벤트 수신</div></div><div class="card"><span class="ico" style="background:#4169e1" data-i="postgresql"></span><h3>PostgreSQL 18</h3><div class="sub">공지와 할 일,<br>완료 기록 저장</div></div><div class="card"><span class="ico" style="background:#76b900" data-i="nvidia"></span><h3>NVIDIA</h3><div class="sub">Build API로<br>공지와 마감 분석</div></div><div class="card"><span class="ico" style="background:#2496ed" data-i="docker"></span><h3>Docker</h3><div class="sub">Compose로<br>봇과 DB 실행</div></div></div>
+
+<div class="art" id="dm">
+<div><h2>내 할 일은 DM 하나에 모입니다</h2>
+<div class="card msg"><img src="parts/logo-256.png" alt=""><div><div class="who">슬슬<i>앱</i><span>오전 9:12</span></div>
+<b style="font-size:18px">내 체크리스트</b><div class="sub" style="font-size:13.5px;margin-bottom:11px">미완료 목록: 3개 · 마지막 갱신 10/07(수)</div>
+<div class="li"><div><em>📝</em><b>프로젝트 팀 구성 설문</b><div>docs.google.com · 10/08 18:00 마감 · 원문</div></div><span class="bt">✓</span></div>
+<div class="li"><div><em>📄</em><b>주간 회고 문서 작성</b><div>docs.google.com · 10/09 23:59 마감 · 원문</div></div><span class="bt">✓</span></div>
+<div class="li" style="border-bottom:1px solid var(--hair)"><div><em>📝</em><b>특강 참석 신청</b><div>form.naver.com · 10/12 12:00 마감 · 원문</div></div><span class="bt">✓</span></div>
+<div style="margin-top:14px;display:flex;gap:8px"><span class="bt">완료 보기 (5)</span><span class="bt">새로고침</span></div></div></div></div>
+<div><h2>마감 하루 전에 알려 줍니다</h2>
+<div class="card msg"><img src="parts/logo-256.png" alt=""><div><div class="who">슬슬<i>앱</i><span>오후 6:00</span></div>
+<div style="font-size:15.5px;line-height:1.45;margin-bottom:10px">⏰ 제출 마감이 다가오고 있어요</div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b style="color:var(--link);font-size:16px">프로젝트 팀 구성 설문</b><span class="bt">닫기</span></div><div class="sub" style="font-size:13.5px;margin-top:8px">10/08 18:00 마감</div></div></div>
+<div class="card cream" style="margin-top:16px;padding:0 24px;flex:1;display:grid;align-content:center;gap:16px"><div><h3>/seulseul 시작</h3><div class="sub" style="margin-top:3px">내 반에 해당하는 할 일만 받습니다.</div></div><div><h3>/seulseul 해지</h3><div class="sub" style="margin-top:3px">내 정보와 체크리스트를 지웁니다.</div></div></div></div>
+</div>
+
+<div class="art" id="flow"><div class="steps">
+<div class="card" id="f1"><h3>공지 수집</h3><div class="sub">정한 채널에서 폼과 문서 링크를 찾습니다.</div><div class="mini"><b>팀 구성 설문</b>내일 오후 6시까지<br><s>docs.google.com</s></div></div>
+<div class="card" id="f2"><h3>AI 분석</h3><div class="sub">제목, 요약, 마감일과 그 근거를 뽑습니다.</div><div class="mini"><b>팀 구성 설문</b><div class="kv"><span>마감</span>10/08 18:00</div></div></div>
+<div class="card cream" id="f3"><h3>원문 대조</h3><div class="sub">코드가 마감일을 따로 계산해 비교합니다.</div><div class="mini"><div class="kv"><span>AI</span>10/08 18:00</div><div class="kv"><span>코드</span>10/08 18:00</div><b style="color:#d2490a">일치하면 통과</b></div></div>
+<div class="card" id="f4"><h3>학생별 배정</h3><div class="sub">반을 확인하고 링크마다 한 번만 넣습니다.</div><div class="mini"><b>2반 공지</b>2반 학생에게만<br>할 일 추가</div></div>
+<div class="card solid" id="f5"><h3>DM 갱신</h3><div class="sub">새로 보내지 않고 같은 메시지를 고칩니다.</div><div class="mini"><b>내 체크리스트</b><div class="kv"><span>미완료</span>3개</div><div class="kv"><span>완료</span>5개</div></div></div>
+</div><div class="fix">
+<div class="card" id="r1"><h3>연결이 끊기면 자동 재처리</h3><div class="sub">5분, 15분, 1시간 뒤에 다시 분석합니다.<br>세 번 모두 실패하면 운영자에게 넘깁니다.</div></div>
+<div class="card" id="r2"><h3>값이 다르면 운영자 확인</h3><div class="sub">다시 분석하거나 마감일을 직접 입력합니다.<br>확인 전에는 학생에게 보이지 않습니다.</div></div>
+</div></div>
+
+<div class="art" id="arch">
+<div class="vm" id="vm" style="left:274px;top:36px;width:412px;height:516px"></div>
+<div style="position:absolute;left:300px;top:56px" class="row"><h3>Oracle Cloud ARM VM</h3></div><div class="sub" style="position:absolute;right:300px;top:58px;font-size:14px">Rootless Docker Compose</div>
+<div class="card solid" id="bot" style="left:294px;top:100px;width:372px;height:196px;padding:20px"><div class="row"><img src="parts/logo-256.png" style="width:54px;height:54px;border-radius:15px;border:3px solid #fff" alt=""><div><h3>슬슬 봇</h3><div class="sub">Python 3.11, 한 프로세스로 실행</div></div></div><div class="pills"><span>공지 수집</span><span>AI 분석</span><span>마감 검증</span><span>체크리스트</span><span>마감 알림</span><span>자동 재처리</span></div></div>
+<div class="card" id="pg" style="left:294px;top:356px;width:186px;height:84px;padding:0 14px;display:grid;align-content:center"><div class="row"><span class="ico" style="background:#4169e1" data-i="postgresql"></span><div><h3 style="font-size:17px">PostgreSQL</h3><div class="sub">내부 접속만 허용</div></div></div></div>
+<div class="card" id="adm" style="left:516px;top:356px;width:150px;height:84px;padding:0 15px;display:grid;align-content:center"><div><h3 style="font-size:17px">관리 콘솔</h3><div class="sub" style="font-size:14px">재처리, 백업, 로그</div></div></div>
+<div class="card" id="oa" style="left:294px;top:460px;width:372px;height:70px;padding:0 16px;display:grid;align-content:center"><div class="row"><span class="ico" style="background:#1f1e37" data-i="ngrok"></span><div><h3 style="font-size:17px">앱 설치 서버</h3><div class="sub">다른 워크스페이스에 설치할 때만 씁니다</div></div></div></div>
+<div class="card" id="sl" style="left:32px;top:134px;width:136px;height:128px;padding:18px"><span class="ico" style="background:#4a154b" data-i="slack"></span><h3 style="margin-top:9px;font-size:18px">Slack</h3><div class="sub" style="font-size:14px;line-height:1.3">공지, 버튼, DM</div></div>
+<div class="card" id="nv" style="left:792px;top:134px;width:136px;height:128px;padding:18px"><span class="ico" style="background:#76b900" data-i="nvidia"></span><h3 style="margin-top:9px;font-size:18px">NVIDIA</h3><div class="sub" style="font-size:14px;line-height:1.3">Build API</div></div>
+<div class="card" id="op" style="left:792px;top:356px;width:136px;height:84px;padding:0 18px;display:grid;align-content:center"><div><h3 style="font-size:18px">운영자</h3><div class="sub" style="font-size:14px">터미널에서 접속</div></div></div>
+</div>
+
+<div class="art" id="process"><div class="nums"><div><strong>8주</strong>개발 기간</div><div><strong>845개</strong>자동 테스트</div><div><strong>46건</strong>설계 결정 기록</div></div><img class="perch" src="parts/bird.png" alt="">
+<div class="card sheet"></div>
+<div class="wk" style="left:316.0px;width:65.8px"></div>
+<div class="ax" style="left:323.0px">9.07</div>
+<div class="ax" style="left:388.8px">9.14</div>
+<div class="wk" style="left:447.6px;width:65.8px"></div>
+<div class="ax" style="left:454.6px">9.21</div>
+<div class="ax" style="left:520.3px">9.28</div>
+<div class="wk" style="left:579.1px;width:65.8px"></div>
+<div class="ax" style="left:586.1px">10.05</div>
+<div class="ax" style="left:651.9px">10.12</div>
+<div class="wk" style="left:710.7px;width:65.8px"></div>
+<div class="ax" style="left:717.7px">10.19</div>
+<div class="ax" style="left:783.4px">10.26</div>
+<div class="wk" style="left:842.2px;width:65.8px"></div>
+<div class="ax" style="left:849.2px">11.02</div>
+<div class="gp" style="top:214px">기반</div>
+<div class="gn" style="top:214px">저장소와 협업 규칙</div><div class="bar" style="left:316.0px;top:220px;width:75.2px"></div>
+<div class="gd" style="left:400.2px;top:214px">9.07 ~ 9.14</div>
+<div class="gn" style="top:252px">공지 수집과 AI 분석</div><div class="bar" style="left:381.8px;top:258px;width:37.6px"></div>
+<div class="gd" style="left:428.4px;top:252px">9.14 ~ 9.17</div>
+<div class="gn" style="top:290px">가입과 체크리스트 DM</div><div class="bar" style="left:400.6px;top:296px;width:18.8px"></div>
+<div class="gd" style="left:428.4px;top:290px">9.16 ~ 9.17</div>
+<div class="gp" style="top:342px">운영</div>
+<div class="sep" style="top:334px"></div>
+<div class="gn" style="top:342px">서버 배포와 백업</div><div class="bar k" style="left:438.2px;top:348px;width:28.2px"></div>
+<div class="gd" style="left:475.3px;top:342px">9.20 ~ 9.22</div>
+<div class="gn" style="top:380px">마감일 원문 대조</div><div class="bar" style="left:447.6px;top:386px;width:94.0px"></div>
+<div class="gd" style="left:550.5px;top:380px">9.21 ~ 9.30</div>
+<div class="gp" style="top:432px">개선</div>
+<div class="sep" style="top:424px"></div>
+<div class="gn" style="top:432px">마감 알림과 관리 콘솔</div><div class="bar" style="left:513.3px;top:438px;width:94.0px"></div>
+<div class="gd" style="left:616.3px;top:432px">9.28 ~ 10.07</div>
+<div class="gn" style="top:470px">첨부 공지와 로그 검색</div><div class="bar" style="left:729.5px;top:476px;width:56.4px"></div>
+<div class="gd" style="left:794.8px;top:470px">10.21 ~ 10.26</div>
+<div class="gn" style="top:508px">전체 점검, 16건 수정</div><div class="bar" style="left:861.0px;top:514px;width:9.4px"></div>
+<div class="gd" style="right:108.0px;top:508px">11.04</div>
+</div>
+
+<div class="art" id="data">
+<div class="tb" id="t1" style="left:36px;top:36px"><header><b>notices</b><span>공지 원본별 분석 결과</span></header><ul><li>channel_id, message_ts<li>canonical_url<li class="u">원본과 링크마다 1건<li>deadline_at<li>processing_status</ul></div>
+<div class="tb key" id="t2" style="left:349px;top:36px"><header><b>checklists</b><span>학생이 보는 할 일</span></header><ul><li>student_id<li>canonical_url<li class="u">학생과 링크마다 1건<li>notice_id<li>completed_at</ul></div>
+<div class="tb" id="t3" style="left:662px;top:36px"><header><b>students</b><span>가입한 학생</span></header><ul><li>slack_user_id<li>campus<li>class_number</ul></div>
+<div class="tb" id="t4" style="left:36px;top:340px"><header><b>notice_sources</b><span>수정과 삭제의 최신 버전</span></header><ul><li>channel_id, message_ts<li>revision<li>deleted</ul></div>
+<div class="tb" id="t5" style="left:662px;top:340px"><header><b>daily_checklist_messages</b><span>계속 갱신할 DM의 주소</span></header><ul><li>dm_channel_id<li>message_ts<li>content_hash</ul></div>
+<div class="card cream say"><h3>같은 링크가 여러 반에 올라와도</h3><div class="sub">공지는 원본마다 저장하고 할 일은 학생에게 한 번만 넣습니다. 표시할 원본이 바뀌어도 완료 기록은 남습니다.</div></div>
+</div>
+<script src="parts/icons.js"></script>
+<script>
+document.querySelectorAll('[data-i]').forEach(e=>e.innerHTML=`<svg viewBox="0 0 24 24"><path d="${ICON[e.dataset.i]}"/></svg>`);
+function wires(art,list){const A=document.getElementById(art),o=A.getBoundingClientRect(),c=getComputedStyle(document.body).getPropertyValue('--line').trim();
+ const pt=(s)=>{const [id,side,f=.5]=s.split(' '),r=document.getElementById(id).getBoundingClientRect(),x=r.left-o.left,y=r.top-o.top;return side=='l'?[x,y+r.height*f]:side=='r'?[x+r.width,y+r.height*f]:side=='t'?[x+r.width*f,y]:[x+r.width*f,y+r.height]};
+ let h='';for(const w of list){let [a,b]=[pt(w[0]),pt(w[1])];const [text,dx=0,dy=-9]=w[2]||[],plain=w[3];
+  const v=/ [tb]/.test(w[0]);const e=plain?0:9;let d;
+  if(v){const s=Math.sign(b[1]-a[1]);if(Math.abs(a[0]-b[0])<1.5)b[0]=a[0];const m=(a[1]+b[1])/2,k=Math.sign(b[0]-a[0]),r=12;if(!plain){a[1]+=s*5;b[1]-=s*4}b[1]-=s*e;d=k?`M${a} V${m-s*r} Q${a[0]},${m} ${a[0]+k*r},${m} H${b[0]-k*r} Q${b[0]},${m} ${b[0]},${m+s*r} V${b[1]}`:`M${a} V${b[1]}`;
+   if(!plain)h+=`<path d="M${b[0]-6},${b[1]-s*1} L${b[0]},${b[1]+s*7} L${b[0]+6},${b[1]-s*1}z" fill="${c}" stroke="${c}" stroke-width="3" stroke-linejoin="round"/>`}
+  else{const s=Math.sign(b[0]-a[0]);b[1]=a[1];if(!plain){a[0]+=s*5;b[0]-=s*4}b[0]-=s*e;d=`M${a} H${b[0]}`;if(!plain)h+=`<path d="M${b[0]-s*1},${b[1]-6} L${b[0]+s*7},${b[1]} L${b[0]-s*1},${b[1]+6}z" fill="${c}" stroke="${c}" stroke-width="3" stroke-linejoin="round"/>`}
+  h+=`<path class="wire" d="${d}" fill="none" stroke="${c}" stroke-width="3" stroke-linecap="round" ${w[4]?'stroke-dasharray="1 8"':''}/>`;
+  if(text){const l=document.createElement('div');l.className='lab';l.innerHTML=text;l.style.left=(a[0]+b[0])/2+dx+'px';l.style.top=(a[1]+b[1])/2+dy+'px';A.append(l)}}
+ A.insertAdjacentHTML('beforeend',`<svg class="w">${h}</svg>`)}
+function draw(){document.querySelectorAll('svg.w,.lab').forEach(e=>e.remove());
+wires('flow',[['f1 r','f2 l'],['f2 r','f3 l'],['f3 r','f4 l'],['f4 r','f5 l'],['f2 b .5','r1 t .5'],['f3 b .5','r2 t .19'],['r1 r','r2 l'],['r2 t .72','f4 b .5']]);
+wires('arch',[['sl r .3','bot l .35',['이벤트',-10,-13]],['bot l .69','sl r .76',['DM',-10,33]],['bot r .5','nv l .5',['공지 분석',10,-13]],['bot b .25','pg t .5',['저장',32,10]],['adm l','pg r'],['op l','adm r',['SSH',10,-13]]]);
+wires('data',[['t2 l .36','t1 r',['1 : N',0,-9],1],['t2 r .36','t3 l',['N : 1',0,-9],1],['t3 b','t5 t',['1 : N',30,10],1],['t4 t','t1 b',['N : 1',30,10],1,1]])}
+</script></body></html>
