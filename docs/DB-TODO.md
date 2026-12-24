@@ -86,7 +86,7 @@ PostgreSQL과 Docker Compose의 환경별 작업·운영 기록입니다. 현재
 
 ## 1. 로컬
 
-- D-027 마이그레이션 `d94132ac684e`는 로컬 격리 PostgreSQL에서 backfill·upgrade/downgrade·위험 downgrade 거절을 검증했고 테스트 트랜잭션은 롤백했습니다. 이후 사용자가 운영 반별 동일 링크 흐름을 확인했습니다. 운영 revision의 직접 조회 기록은 별도로 확인하며 향후 마이그레이션은 README의 백업·`run.sh` 절차를 따릅니다.
+- D-027 마이그레이션 `d94132ac684e`는 로컬 격리 PostgreSQL에서 backfill·upgrade/downgrade·위험 downgrade 거절을 검증했고 테스트 트랜잭션은 롤백했습니다. 이후 사용자가 운영 반별 동일 링크 흐름을 확인했습니다. 운영 revision의 직접 조회 기록은 별도로 확인하며 향후 마이그레이션은 [RUNBOOK](RUNBOOK.md#운영-서버-간편-명령)의 백업·`run.sh` 절차를 따릅니다.
 
 ### 1-1. PostgreSQL 기반
 
@@ -111,7 +111,7 @@ PostgreSQL과 Docker Compose의 환경별 작업·운영 기록입니다. 현재
 
 ### 운영 간편 명령
 
-루트의 `run.sh`, `stop.sh`, `view.sh`를 사용합니다. 상세 옵션과 최초 설치·업데이트 순서는 `README.md`의 "운영 서버 간편 명령"을 따릅니다. `run.sh`는 빌드 후 봇 중지·DB 준비·마이그레이션·봇 재생성 순서이고, `stop.sh`는 DB 볼륨을 삭제하지 않습니다. Docker 데몬 설치·설정과 방화벽 변경은 수행하지 않습니다. 최초 적용 후 서버에서 실행·중지·로그 조회를 확인해야 합니다.
+루트의 `run.sh`, `stop.sh`, `view.sh`를 사용합니다. 상세 옵션과 최초 설치·업데이트 순서는 [RUNBOOK.md](RUNBOOK.md#운영-서버-간편-명령)의 "운영 서버 간편 명령"을 따릅니다. `run.sh`는 빌드 후 봇 중지·DB 준비·마이그레이션·봇 재생성 순서이고, `stop.sh`는 DB 볼륨을 삭제하지 않습니다. Docker 데몬 설치·설정과 방화벽 변경은 수행하지 않습니다. 최초 적용 후 서버에서 실행·중지·로그 조회를 확인해야 합니다.
 
 ### 2-1. 서버 확인과 OS
 
@@ -154,7 +154,7 @@ PostgreSQL과 Docker Compose의 환경별 작업·운영 기록입니다. 현재
 - [x] 마이그레이션 후 운영 봇 시작 (사용자 확인, 최신 revision 직접 조회는 잔여 작업)
 - [ ] 봇 컨테이너가 1개만 실행 중인지 확인
 - [ ] `restart: unless-stopped` 설정 완료. VM 재부팅 후 자동 시작은 서버 배포 시 확인
-- [x] 업데이트 절차는 README의 운영 명령만 사용: 서버 변경 확인 → 코드 갱신 → 백업 성공 → `./run.sh`. 실행 중인 봇을 둔 채 마이그레이션하지 않습니다.
+- [x] 업데이트 절차는 RUNBOOK의 운영 명령만 사용: 서버 변경 확인 → 코드 갱신 → 백업 성공 → `./run.sh`. 실행 중인 봇을 둔 채 마이그레이션하지 않습니다.
 
 ### 2-4. 메모리 제한 (합계 최대 6GB)
 
@@ -176,11 +176,11 @@ PostgreSQL과 Docker Compose의 환경별 작업·운영 기록입니다. 현재
 
 - [x] 수동 운영 백업 `./admin.sh backup`(D-041 이전 `./backup.sh`): custom-format pg_dump, private 파일 권한, 전체 해독 검사·SHA-256, 실패 시 부분 파일 정리 및 이전 백업 보존 (실제 서버 실행·복구 시험은 별도)
 
-- [x] 자동 백업 등록·해제 명령 `./admin.sh backup schedule`·`unschedule`(D-041에서 기존 `backup_run.sh`·`backup_stop.sh`를 통합): 한국 시간 매일 03시, systemd 사용자 타이머·lingering, 중단 기간 보충 실행. 상세 사용법은 README의 운영 DB 백업 참고
+- [x] 자동 백업 등록·해제 명령 `./admin.sh backup schedule`·`unschedule`(D-041에서 기존 `backup_run.sh`·`backup_stop.sh`를 통합): 한국 시간 매일 03시, systemd 사용자 타이머·lingering, 중단 기간 보충 실행. 상세 사용법은 [RUNBOOK](RUNBOOK.md#운영-db-백업)의 운영 DB 백업 참고
 - [ ] 운영 서버에서 자동 백업 등록 후 실제 성공 로그·파일 확인
 - [ ] VM 밖(예: Oracle Object Storage) 보관 및 보존 기간 정책 확정·적용 (현재 자동 삭제 없음)
 - [ ] 백업 복구 시험 1회
-- [x] 로그 확인 방법 정리: README의 `./view.sh logs`·`--follow`, 백업 journal 확인
+- [x] 로그 확인 방법 정리: RUNBOOK의 `./view.sh logs`·`--follow`, 백업 journal 확인
 - [x] 실제 워크스페이스의 주요 학생 흐름 점검 (사용자 확인, 참여 인원·세부 실행 증거는 별도 기록)
 
 ### 2-6. 업그레이드 후 남은 정리
