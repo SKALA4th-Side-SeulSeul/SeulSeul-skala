@@ -13,7 +13,7 @@ function json_value(line, key, marker, position, value) {
     sub(/^[[:space:]]*/, "", value)
     if (substr(value, 1, 1) == "\"") {
         value = substr(value, 2)
-        sub(/\".*/, "", value)
+        sub(/".*/, "", value)
     } else {
         sub(/[,}].*/, "", value)
     }
@@ -61,11 +61,8 @@ function body_value(line, rest, json_start) {
     if (json_start > 0) {
         return substr(rest, json_start)
     }
-    if (rest ~ /^[^:]+:[^:]+:[[:space:]]*/) {
-        sub(/^[^:]+:[^:]+:[[:space:]]*/, "", rest)
-    } else {
-        sub(/^[^:]+:[[:space:]]*/, "", rest)
-    }
+    # logger 이름(또는 예전 module:function:)만 제거하고 메시지 안의 콜론은 보존한다.
+    sub(/^[^[:space:]]+:[[:space:]]+/, "", rest)
     return trim(rest)
 }
 
@@ -277,8 +274,13 @@ function flush_pending(trace, operation, actor, received_time) {
         next
     }
     if (body ~ /Socket Mode로 Slack에 연결합니다/) {
-        notices = plain_value(body, "설정")
-        print_row(time, "정상", "봇", "Slack 연결 시작 · 공지 채널 설정 " notices "개")
+        summary = "Slack 연결 시작"
+        if (match(body, /공지 채널 설정 [0-9]+개/)) {
+            notices = substr(body, RSTART, RLENGTH)
+            gsub(/[^0-9]/, "", notices)
+            summary = summary " · 공지 채널 설정 " notices "개"
+        }
+        print_row(time, "정상", "봇", summary)
         next
     }
     if (body ~ /AI 요약 사용/) {
