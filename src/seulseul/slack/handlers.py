@@ -133,9 +133,10 @@ def create_message_event_handler(
         parsed = notice_service.parse_event(event, bot_user_id, bot_id)
         if parsed is None:
             logger.info(
-                "메시지 이벤트 제외: channel=%s ts=%s",
+                "메시지 이벤트 제외: channel=%s ts=%s reason=%s",
                 event.get("channel"),
                 event.get("ts"),
+                notice_service.exclusion_reason(event, bot_user_id, bot_id),
             )
             return
 

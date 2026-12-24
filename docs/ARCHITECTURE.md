@@ -36,7 +36,7 @@
 - DB 모델은 도메인별 `model.py`에 두고, 연결은 `database.py`, 도메인별 DB 조작은
   `repository.py`가 관리합니다.
 - 영속 엔터티는 학생·공지·체크리스트·개인 DM 발송 기록으로 분리합니다. AI 처리 상태는 공지에, DM 전송 lease·오류·Slack 주소는 호환성을 유지한 `daily_checklist_messages`에 둡니다. `DailyChecklist*` 내부 이름과 `message_date` 생성일 컬럼은 유지하지만 날짜별 발송은 하지 않습니다(D-025).
-- `notice_sources`는 Slack 원본별 최신 이벤트 버전·적용 여부·삭제 여부를 보관합니다. `notices/events.py`가 수정의 `message.ts`와 삭제의 `deleted_ts`, 채널·작성자·스레드를 검증하고 공지 서비스가 링크 유지·추가·제거와 실패 시 분석 보존을 결정합니다.
+- `notice_sources`는 Slack 원본별 최신 이벤트 버전·적용 여부·삭제 여부를 보관합니다. `notices/events.py`가 수정의 `message.ts`와 삭제의 `deleted_ts`, 채널·작성자·스레드를 검증하고(제외하면 이유를 반환), `notices/content.py`가 `text`·`blocks`·전달 원문에서 본문을 만들며, 공지 서비스가 링크 유지·추가·제거와 실패 시 분석 보존을 결정합니다.
 - 공지 저장소는 원본 상태를 잠가 최신 버전을 예약한 뒤 트랜잭션을 종료합니다. AI 호출 후 최신 버전만 반영하고, 공지 갱신과 `checklists/repository.py`의 삭제 상태 변경 함수를 같은 트랜잭션에서 실행합니다. 완료 상태는 변경하지 않습니다. 체크리스트 배정도 공지에 공유 잠금을 걸어 삭제와 경합하지 않게 합니다.
 - Slack 핸들러와 뷰는 입력을 검증하고 서비스를 호출한 뒤 응답만 구성합니다. DB를 직접 조작하지 않습니다.
 - 운영자 진입점 `notices/retry.py`는 실패 목록·선택 재처리·미적용 원본 조회를, `notices/manual.py`는 수동 원문 등록·수정·삭제와 수동 분석값 적용을 호출합니다. 두 CLI 모두 DB 저장소·공지 서비스를 사용하며 Socket Mode 봇 연결을 추가로 만들지 않습니다. 수동 전용 채널은 `SLACK_MANUAL_NOTICE_CHANNELS`로 설정하고 이벤트 자동 수집에는 포함하지 않습니다.

@@ -142,14 +142,16 @@ class DailyChecklistService:
                 if target == recipient.class_number
             ),
             daily_id=daily_id,
+            fingerprint=board_hash,
         )
         if claim is None:
             return False
         fingerprint = board_hash(claim.board)
+        if claim.previous_hash == fingerprint:
+            return True
         try:
             if claim.channel_id and claim.message_ts:
-                if fingerprint != claim.previous_hash:
-                    self._messenger.update(claim.channel_id, claim.message_ts, claim.board)
+                self._messenger.update(claim.channel_id, claim.message_ts, claim.board)
                 channel, ts = claim.channel_id, claim.message_ts
             else:
                 channel, ts = self._messenger.send(recipient.user_id, claim.board)

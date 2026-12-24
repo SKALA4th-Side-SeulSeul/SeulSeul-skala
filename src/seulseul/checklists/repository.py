@@ -51,26 +51,23 @@ class SqlAlchemyChecklistRepository:
         self._session_factory = session_factory
         self.reminders = ReminderRepository(session_factory)
 
-    def recipients(self, workspace_id: str) -> list[ChecklistRecipient]:
+    def recipients(self, workspace_id: str, user_id: str | None = None) -> list[ChecklistRecipient]:
+        statement = select(StudentModel).where(
+            StudentModel.workspace_id == workspace_id,
+            StudentModel.campus == "광주",
+            StudentModel.class_number.between(1, 4),
+        )
+        if user_id is not None:
+            statement = statement.where(StudentModel.slack_user_id == user_id)
         with self._session_factory() as session:
-            rows = (
-                session.execute(
-                    select(StudentModel).where(
-                        StudentModel.workspace_id == workspace_id,
-                        StudentModel.campus == "광주",
-                        StudentModel.class_number.between(1, 4),
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            rows = session.execute(statement).scalars().all()
             return [
                 ChecklistRecipient(row.id, row.workspace_id, row.slack_user_id, row.class_number)
                 for row in rows
             ]
 
     def recipient(self, workspace_id: str, user_id: str) -> ChecklistRecipient | None:
-        return next((row for row in self.recipients(workspace_id) if row.user_id == user_id), None)
+        return next(iter(self.recipients(workspace_id, user_id)), None)
 
     def reset_messages(self, workspace_id: str, user_id: str, *, finished: bool) -> None:
         """삭제 도중 중단돼도 자동 재발송하지 않는다. 완료 기록은 변경하지 않는다."""
@@ -124,8 +121,12 @@ class SqlAlchemyChecklistRepository:
         *,
         class_channels: Collection[str] = (),
         daily_id: UUID | None = None,
+        fingerprint: Callable[[DailyChecklistBoard], str] | None = None,
     ) -> DeliveryClaim | None:
-        """짧은 트랜잭션에서 배정·발송권 획득. Slack 호출 전에 커밋한다."""
+        """짧은 트랜잭션에서 배정·발송권 획득. Slack 호출 전에 커밋한다.
+
+        `fingerprint`로 계산한 화면이 마지막 발송과 같으면 발송 상태를 바꾸지 않고 반환한다.
+        """
         with self._session_factory() as session, session.begin():
             student = session.execute(
                 select(StudentModel)
@@ -280,6 +281,21 @@ class SqlAlchemyChecklistRepository:
             )
             token = uuid4()
             previous_hash = daily.content_hash if daily.status == "sent" else None
+            if (
+                fingerprint is not None
+                and previous_hash is not None
+                and fingerprint(board) == previous_hash
+            ):
+                # 30초마다 모든 학생의 상태를 썼다가 되돌리지 않는다.
+                return DeliveryClaim(
+                    token,
+                    recipient.workspace_id,
+                    recipient.user_id,
+                    daily.dm_channel_id,
+                    daily.message_ts,
+                    previous_hash,
+                    board,
+                )
             daily.status = "sending"
             daily.lease_token = token
             daily.lease_until = now + timedelta(seconds=LEASE_SECONDS)

@@ -5,7 +5,9 @@ thinking 제어가 확실한 네이티브 `/api/chat`을 사용한다.
 외부 AI 호출은 이 모듈에만 둔다(D-002). API 키는 로그와 오류 메시지에 넣지 않는다.
 """
 
+import json
 import math
+import re
 from typing import Any, Protocol
 
 import httpx
@@ -14,7 +16,10 @@ import httpx
 ANALYSIS_TEMPERATURE = 0.2
 ANALYSIS_TOP_P = 0.8
 MAX_RESPONSE_TOKENS = 512
-OLLAMA_CONTEXT_TOKENS = 2048
+# 입력이 num_ctx를 넘으면 앞부분이 오류 없이 잘린다. 크기가 바뀌면 Ollama가 모델을 다시 올리므로
+# 보통 공지용과 긴 공지용 두 가지만 쓴다.
+OLLAMA_CONTEXT_TOKENS = (4096, 16384)
+OLLAMA_CONTEXT_MARGIN_TOKENS = 64
 OLLAMA_MAX_RESPONSE_TOKENS = 256
 OLLAMA_KEEP_ALIVE = "5m"
 OLLAMA_OUTPUT_SCHEMA = {
@@ -28,6 +33,7 @@ OLLAMA_OUTPUT_SCHEMA = {
     "required": ["title", "summary", "deadline_at", "deadline_source_text"],
 }
 MAX_RETRY_AFTER_SECONDS = 60.0
+THINKING = re.compile(r"<think>.*?</think>", re.DOTALL)
 
 
 class AiClientError(Exception):
@@ -93,7 +99,7 @@ class OpenAICompatibleChatClient:
                 "options": {
                     "temperature": ANALYSIS_TEMPERATURE,
                     "top_p": ANALYSIS_TOP_P,
-                    "num_ctx": OLLAMA_CONTEXT_TOKENS,
+                    "num_ctx": _ollama_context_tokens(system_prompt, user_prompt),
                     "num_predict": OLLAMA_MAX_RESPONSE_TOKENS,
                 },
                 "stream": False,
@@ -151,8 +157,10 @@ class OpenAICompatibleChatClient:
             response_payload = response.json()
             if self._provider == "ollama":
                 content = response_payload["message"]["content"]
+                finish_reason = response_payload.get("done_reason")
             else:
                 content = response_payload["choices"][0]["message"]["content"]
+                finish_reason = response_payload["choices"][0].get("finish_reason")
         except (ValueError, KeyError, IndexError, TypeError) as error:
             if self._provider == "ollama":
                 message = "AI 응답이 Ollama chat 형식이 아닙니다."
@@ -162,10 +170,53 @@ class OpenAICompatibleChatClient:
 
         if not isinstance(content, str):
             raise AiClientError(f"AI 응답에 텍스트 내용이 없습니다. 모델: {self._model}")
+        if finish_reason == "length" and not _has_json_object(content):
+            raise AiClientError(
+                "AI 응답이 길이 제한으로 잘렸습니다. 제목과 요약을 더 짧게 작성해야 합니다. "
+                f"모델: {self._model}"
+            )
         return content
 
     def close(self) -> None:
         self._http_client.close()
+
+
+def load_json_object(raw_output: str) -> Any:
+    """코드 블록·추론 과정·앞뒤 설명을 붙인 응답에서도 하나뿐인 JSON 객체를 읽는다."""
+    text = THINKING.sub("", raw_output).strip()
+    if "<think>" in text:
+        raise json.JSONDecodeError("추론이 끝나지 않은 응답입니다.", text, 0)
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        start = text.find("{")
+        if start < 0:
+            raise
+        payload, end = json.JSONDecoder().raw_decode(text, start)
+        if "{" in text[end:]:
+            raise json.JSONDecodeError("JSON 객체가 여러 개입니다.", text, end) from None
+        return payload
+
+
+def _has_json_object(content: str) -> bool:
+    """길이 제한에 닿았어도 답을 다 쓴 뒤였는지 확인한다."""
+    try:
+        return isinstance(load_json_object(content), dict)
+    except json.JSONDecodeError:
+        return False
+
+
+def _ollama_context_tokens(system_prompt: str, user_prompt: str) -> int:
+    """한글 한 글자를 최대 한 토큰으로 보고 입력과 응답이 들어가는 가장 작은 문맥을 고른다."""
+    required = (
+        len(system_prompt)
+        + len(user_prompt)
+        + OLLAMA_MAX_RESPONSE_TOKENS
+        + OLLAMA_CONTEXT_MARGIN_TOKENS
+    )
+    return next(
+        (size for size in OLLAMA_CONTEXT_TOKENS if size >= required), OLLAMA_CONTEXT_TOKENS[-1]
+    )
 
 
 def _ollama_native_base_url(base_url: str) -> str:

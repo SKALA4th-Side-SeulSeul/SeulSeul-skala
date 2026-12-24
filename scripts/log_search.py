@@ -19,7 +19,8 @@ APP_HEADER = re.compile(
     r"(INFO|WARNING|ERROR|DEBUG|CRITICAL) [\w.]+(?::[\w.]+)?: "
 )
 ACTOR = re.compile(r"\bactor=(.*?)(?=\s+[a-z_]+=|$)")
-FIELDS = re.compile(r"\b([a-z_]+)=([^ ]+)")
+# 값에 띄어쓰기가 있어도 다음 `키=` 앞까지 읽는다. log_format.awk의 plain_value와 같은 규칙이다.
+FIELDS = re.compile(r"\b([a-z_]+)=(\S.*?)(?=\s+[a-z_]+=|$)")
 PRIVATE = re.compile(
     r"\b(?:channel|channel_id|ts|trace|trace_id|workspace|workspace_id|user_id|"
     r"daily_id|item_id|delivery|pid|instance_id|url)=[^ ,}]+|https?://\S+"
@@ -198,6 +199,9 @@ def decode(line: str, service: str) -> Row | None:
         return Row(when, service, status, actor, action, clean(result), line)
     if "공지 AI 분석 실패" in body:
         return Row(when, service, "주의", actor, "공지 AI 분석", "실패 · 재처리 필요", line)
+    if "메시지 이벤트 제외:" in body:
+        reason = clean(fields.get("reason", "수집 대상 아님"))
+        return Row(when, service, status, actor, "공지 메시지 제외", reason, line)
     if "메시지 이벤트 처리:" in body:
         result = (
             f"공지 {fields.get('notices', '?')}건 · "

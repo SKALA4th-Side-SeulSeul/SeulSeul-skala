@@ -332,6 +332,61 @@ def test_view_accepts_ngrok_logs(operations):
     assert calls()[-1].endswith("logs --no-color --tail 100 ngrok")
 
 
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        (
+            "AI 요약 사용: provider=nvidia model=test-model base_url=https://ai.example.test/v1",
+            "봇 | 공지 AI 요약 기능 사용",
+        ),
+        (
+            "Socket Mode로 Slack에 연결합니다. 공지 채널 설정 5개",
+            "봇 | Slack 연결 시작 · 공지 채널 설정 5개",
+        ),
+        (
+            "서버 응답: 상태 코드: 404, 모델: test-model",
+            "시스템 | 서버 응답: 상태 코드: 404, 모델: test-model",
+        ),
+    ],
+)
+def test_view_preserves_message_colons_and_formats_startup(operations, message, expected):
+    repo, run, _ = operations
+    (repo / "emit-logs").write_text(
+        f"bot-1 | 2026-11-04 21:21:55,123 INFO seulseul.main: {message}\n"
+    )
+
+    result = run("view.sh", "logs", "bot")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    assert f"11-04 21:21:55 | 정상 | {expected}" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "awk_binary", sorted({path for name in ("awk", "gawk", "mawk") if (path := shutil.which(name))})
+)
+def test_log_formatter_has_no_awk_warning_and_keeps_button_actor(awk_binary):
+    result = subprocess.run(
+        [awk_binary, "-f", str(ROOT / "scripts/log_format.awk")],
+        input=(
+            "2026-11-04 21:21:55 INFO seulseul.slack.handlers: "
+            '{"event":"checklist_action_received","trace_id":"test-trace",'
+            '"actor_name":"테스트 학생","operation":"refresh"}\n'
+            "2026-11-04 21:21:56 INFO seulseul.slack.handlers: "
+            '{"event":"checklist_action_result","trace_id":"test-trace",'
+            '"saved":true,"dm_synchronized":true}\n'
+        ),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    assert "테스트 학생 | 체크리스트 새로고침 완료 · 개인 DM 갱신 완료" in result.stdout
+    assert "test-trace" not in result.stdout
+
+
 def test_view_dashboard_runs_read_only_dashboard_cli(operations):
     _, run, calls = operations
     result = run("view.sh", "dashboard")
@@ -349,7 +404,8 @@ def test_view_formats_human_activity_without_internal_identifiers(operations):
                 (
                     "seulseul-prod-bot-1  | "
                     "2026-09-22 05:46:31,339 INFO main.py:handle_message_event: "
-                    "메시지 이벤트 제외: channel=C0BE3PB2STC ts=1790055990.976559"
+                    "메시지 이벤트 제외: channel=C0BE3PB2STC ts=1790055990.976559 "
+                    "reason=제출 링크 아님(naver.me, drive.google.com)"
                 ),
                 (
                     "seulseul-prod-bot-1  | "
@@ -399,6 +455,7 @@ def test_view_formats_human_activity_without_internal_identifiers(operations):
     assert result.returncode == 0, result.stderr
     assert "시각 | 상태 | 주체 | 작업 결과" in result.stdout
     assert "Slack | 수집 대상이 아닌 메시지를 무시했습니다" in result.stdout
+    assert "무시했습니다 · 제출 링크 아님(naver.me, drive.google.com)" in result.stdout
     assert "홍길동 | 체크리스트 새로고침 완료 · 개인 DM 갱신 완료" in result.stdout
     assert "김철수 | 공지 완료 처리 실패 · 운영자 확인 필요" in result.stdout
     assert "trace-hidden" not in result.stdout

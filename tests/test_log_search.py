@@ -82,3 +82,17 @@ def test_validation_reason_is_named_in_rejected_action(tmp_path):
     assert result.returncode == 0
     assert "김규진 | 체크리스트 새로고침 | 요청 거부 · 메시지 시각 불일치" in result.stdout
     assert "검색 결과 1건" in result.stdout
+
+
+def test_skipped_message_shows_the_whole_reason(tmp_path):
+    path = tmp_path / "bot.log"
+    path.write_bytes(
+        "2026-10-26T08:00:00Z 2026-10-26 17:00:00,000 INFO seulseul.slack.handlers: "
+        "메시지 이벤트 제외: channel=C1 ts=1.0 "
+        "reason=제출 링크 아님(naver.me, drive.google.com)\n".encode()
+    )
+
+    result = search(path)
+
+    assert result.returncode == 0, result.stderr
+    assert "공지 메시지 제외 | 제출 링크 아님(naver.me, drive.google.com)" in result.stdout

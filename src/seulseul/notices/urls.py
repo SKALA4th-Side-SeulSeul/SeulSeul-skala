@@ -31,6 +31,19 @@ def extract_notice_urls(text: str) -> tuple[tuple[str, str], ...]:
     return tuple(links)
 
 
+def linked_hosts(text: str) -> list[str]:
+    """제외 이유를 남길 때 쓰는 호스트 이름. 개인 정보가 담길 수 있는 경로와 query는 뺀다."""
+    hosts: list[str] = []
+    for match in URL_PATTERN.finditer(text):
+        try:
+            host = urlsplit(match.group(0)).hostname
+        except ValueError:
+            continue
+        if host and host not in hosts:
+            hosts.append(host)
+    return hosts
+
+
 def canonicalize_url(url: str) -> str:
     """중복 판정을 위해 scheme·host를 소문자로 만들고 query와 fragment를 제거한다."""
     parsed = urlsplit(url)
